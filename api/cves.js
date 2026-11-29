@@ -1,35 +1,31 @@
-const SOURCES_META = [
-  {
-    SourceId: 'redhat',
-    Name: 'Red Hat Security Data API',
-    VendorUrl: 'https://redhat.com',
-    CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK']
-  },
-  {
-    SourceId: 'msrc',
-    Name: 'Microsoft MSRC CVRF v3.0',
-    VendorUrl: 'https://microsoft.com',
-    CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025']
-  },
-  {
-    SourceId: 'oracle-csaf',
-    Name: 'Oracle Security Alerts (CSAF)',
-    VendorUrl: 'https://oracle.com',
-    CoveredProducts: ['Solaris 11.4', 'Oracle Database', 'WebLogic', 'Java / JDK']
-  },
-  {
-    SourceId: 'postgresql',
-    Name: 'PostgreSQL Security',
-    VendorUrl: 'https://postgresql.org',
-    CoveredProducts: ['PostgreSQL']
-  },
-  {
+const FETCH_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (compatible; CveMonitor/1.0; +https://dashboard-cve.vercel.app)',
+  'Accept': 'application/json'
+};
+
+const SOURCES_META = {
+  kev: {
     SourceId: 'cisa-kev',
     Name: 'CISA KEV Catalog',
     VendorUrl: 'https://cisa.gov',
+    FeedUrl: 'https://cisa.gov',
     CoveredProducts: ['Active Exploitation Feed']
+  },
+  redhat: {
+    SourceId: 'redhat',
+    Name: 'Red Hat Security Data API',
+    VendorUrl: 'https://redhat.com',
+    FeedUrl: 'https://redhat.com',
+    CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK']
+  },
+  msrc: {
+    SourceId: 'msrc',
+    Name: 'Microsoft MSRC CVRF v3.0',
+    VendorUrl: 'https://microsoft.com',
+    FeedUrl: 'https://microsoft.com',
+    CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025']
   }
-];
+};
 
 function normalizeSeverity(raw, cvss) {
   const s = String(raw || '').toLowerCase();
@@ -44,6 +40,18 @@ function normalizeSeverity(raw, cvss) {
   return 'Unknown';
 }
 
+async function fetchJsonSafe(url) {
+  const res = await fetch(url, { headers: FETCH_HEADERS });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} dari ${url}`);
+  }
+  if (text.trim().startsWith('<')) {
+    throw new Error(`Server mengembalikan HTML (kemungkinan diblokir WAF) dari ${url}`);
+  }
+  return JSON.parse(text);
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=60');
@@ -55,12 +63,11 @@ export default async function handler(req, res) {
   // 1. CISA KEV
   const tKev = Date.now();
   try {
-    const r = await fetch('https://cisa.gov');
-    const j = await r.json();
+    const j = await fetchJsonSafe(SOURCES_META.kev.FeedUrl);
     const vulns = j.vulnerabilities || [];
     kevMap = new Map(vulns.map(v => [v.cveID, v]));
     sources.push({
-      ...SOURCES_META[4],
+      ...SOURCES_META.kev,
       Status: 'ok',
       LastSyncUtc: new Date().toISOString(),
       LatencyMs: Date.now() - tKev,
@@ -68,14 +75,13 @@ export default async function handler(req, res) {
       Message: `Synced ${vulns.length} KEV records`
     });
   } catch (e) {
-    sources.push({ ...SOURCES_META[4], Status: 'error', LastSyncUtc: new Date().toISOString(), RecordCount: 0, Message: e.message });
+    sources.push({ ...SOURCES_META.kev, Status: 'error', LastSyncUtc: new Date().toISOString(), RecordCount: 0, Message: e.message });
   }
 
-  // 2. Red Hat Security Data API (RHEL & OpenJDK)
+  // 2. Red Hat Security Data API
   const tRh = Date.now();
   try {
-    const r = await fetch('https://redhat.com');
-    const list = await r.json();
+    const list = await fetchJsonSafe(SOURCES_META.redhat.FeedUrl);
     for (const c of list) {
       const cvss = c.cvss3_score ? Number(c.cvss3_score) : null;
       const kev = kevMap.get(c.CVE);
@@ -113,7 +119,7 @@ export default async function handler(req, res) {
       });
     }
     sources.push({
-      ...SOURCES_META[0],
+      ...SOURCES_META.redhat,
       Status: 'ok',
       LastSyncUtc: new Date().toISOString(),
       LatencyMs: Date.now() - tRh,
@@ -121,19 +127,16 @@ export default async function handler(req, res) {
       Message: `Synced ${list.length} records`
     });
   } catch (e) {
-    sources.push({ ...SOURCES_META[0], Status: 'error', LastSyncUtc: new Date().toISOString(), RecordCount: 0, Message: e.message });
+    sources.push({ ...SOURCES_META.redhat, Status: 'error', LastSyncUtc: new Date().toISOString(), RecordCount: 0, Message: e.message });
   }
 
   // 3. Microsoft MSRC Updates Index
   const tMs = Date.now();
   try {
-    const r = await fetch('https://microsoft.com', {
-      headers: { Accept: 'application/json' }
-    });
-    const j = await r.json();
+    const j = await fetchJsonSafe(SOURCES_META.msrc.FeedUrl);
     const updates = (j.value || []).slice(-3);
     sources.push({
-      ...SOURCES_META[1],
+      ...SOURCES_META.msrc,
       Status: 'ok',
       LastSyncUtc: new Date().toISOString(),
       LatencyMs: Date.now() - tMs,
@@ -141,10 +144,9 @@ export default async function handler(req, res) {
       Message: `Connected (${updates.map(u => u.ID).join(', ')})`
     });
   } catch (e) {
-    sources.push({ ...SOURCES_META[1], Status: 'error', LastSyncUtc: new Date().toISOString(), RecordCount: 0, Message: e.message });
+    sources.push({ ...SOURCES_META.msrc, Status: 'error', LastSyncUtc: new Date().toISOString(), RecordCount: 0, Message: e.message });
   }
 
-  // Hitung statistik byProduct & bySeverity untuk renderProductCards() & KPI
   const byProduct = {};
   const bySeverity = { Critical: 0, High: 0, Medium: 0, Low: 0, Unknown: 0 };
   let kevOrExploited = 0;
