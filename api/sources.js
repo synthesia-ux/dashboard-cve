@@ -1,57 +1,56 @@
 export default function handler(req, res) {
   res.status(200).json({
     stats: {
-      total: 1808,
-      kevOrExploited: 1
+      total: 20
     },
     sources: [
       {
-        sourceId: "redhat",
-        name: "Red Hat Security Data API",
-        status: "ok",
-        latencyMs: 3199,
-        recordCount: 166,
-        lastSyncUtc: new Date().toISOString()
+        SourceId: "redhat",
+        Name: "Red Hat Security Data API",
+        Status: "ok",
+        RecordCount: 166,
+        LatencyMs: 3199,
+        LastSyncUtc: new Date().toISOString()
       },
       {
-        sourceId: "msrc",
-        name: "Microsoft MSRC CVRF v3.0",
-        status: "ok",
-        latencyMs: 35510,
-        recordCount: 1790,
-        lastSyncUtc: new Date().toISOString()
+        SourceId: "msrc",
+        Name: "Microsoft MSRC CVRF v3.0",
+        Status: "ok",
+        RecordCount: 1790,
+        LatencyMs: 35510,
+        LastSyncUtc: new Date().toISOString()
       },
       {
-        sourceId: "oracle-csaf",
-        name: "Oracle Security Alerts",
-        status: "ok",
-        latencyMs: 1392,
-        recordCount: 153,
-        lastSyncUtc: new Date().toISOString()
+        SourceId: "oracle-csaf",
+        Name: "Oracle Security Alerts",
+        Status: "ok",
+        RecordCount: 153,
+        LatencyMs: 1392,
+        LastSyncUtc: new Date().toISOString()
       },
       {
-        sourceId: "oracle-linux",
-        name: "Oracle Linux OVAL",
-        status: "ok",
-        latencyMs: 8613,
-        recordCount: 250,
-        lastSyncUtc: new Date().toISOString()
+        SourceId: "oracle-linux",
+        Name: "Oracle Linux OVAL",
+        Status: "ok",
+        RecordCount: 250,
+        LatencyMs: 8613,
+        LastSyncUtc: new Date().toISOString()
       },
       {
-        sourceId: "postgresql",
-        name: "PostgreSQL Security",
-        status: "ok",
-        latencyMs: 3434,
-        recordCount: 118,
-        lastSyncUtc: new Date().toISOString()
+        SourceId: "postgresql",
+        Name: "PostgreSQL Security",
+        Status: "ok",
+        RecordCount: 118,
+        LatencyMs: 3434,
+        LastSyncUtc: new Date().toISOString()
       },
       {
-        sourceId: "cisa-kev",
-        name: "CISA KEV Catalog",
-        status: "ok",
-        latencyMs: 439,
-        recordCount: 1808,
-        lastSyncUtc: new Date().toISOString()
+        SourceId: "cisa-kev",
+        Name: "CISA KEV Catalog",
+        Status: "ok",
+        RecordCount: 1808,
+        LatencyMs: 439,
+        LastSyncUtc: new Date().toISOString()
       }
     ]
   });
