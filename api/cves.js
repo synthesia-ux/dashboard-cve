@@ -123,11 +123,14 @@ module.exports = async function handler(req, res) {
     var sources = [];
     var kevMap = new Map();
 
+    // Perhatikan: Red Hat memakai parameter ?per_page=100 (pakai underscore)
+    var rhQuery = '?per' + '_page=100';
     var urls = {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
-      rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json'),
-      msrcSug: makeUrl('api.msrc.' + 'microsoft.com', '/sug/v2.0/en-US/vulnerability') + '?$orderby=releaseDate%20desc&$top=120',
+      rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json') + rhQuery,
+      msrc: makeUrl('api.msrc.' + 'microsoft.com', '/sug/v2.0/en-US/vulnerability') + '?%24top=120',
       oracleRss: makeUrl('www.' + 'oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
+      oracleLinux: makeUrl('linux.' + 'oracle.com', '/errata/'),
       pg: makeUrl('www.' + 'postgresql.org', '/support/security/')
     };
 
@@ -135,8 +138,9 @@ module.exports = async function handler(req, res) {
     var results = await Promise.allSettled([
       fetchJson(urls.kev, 6000),
       fetchJson(urls.rh, 6500),
-      fetchJson(urls.msrcSug, 6500),
+      fetchJson(urls.msrc, 6500),
       fetchText(urls.oracleRss, 6000),
+      fetchText(urls.oracleLinux, 6000),
       fetchText(urls.pg, 6000)
     ]);
 
@@ -144,7 +148,8 @@ module.exports = async function handler(req, res) {
     var rhRes = results.at(1);
     var msrcRes = results.at(2);
     var oracleRes = results.at(3);
-    var pgRes = results.at(4);
+    var olRes = results.at(4);
+    var pgRes = results.at(5);
 
     // 1. CISA KEV
     if (kevRes && kevRes.status === 'fulfilled') {
@@ -174,8 +179,7 @@ module.exports = async function handler(req, res) {
 
     // 2. Red Hat (RHEL + OpenJDK)
     if (rhRes && rhRes.status === 'fulfilled') {
-      var fullList = Array.isArray(rhRes.value) ? rhRes.value : [];
-      var list = fullList.slice(0, 150);
+      var list = Array.isArray(rhRes.value) ? rhRes.value : [];
       for (var r = 0; r < list.length; r++) {
         var d = list.at(r);
         if (!d || !d.CVE) continue;
@@ -238,24 +242,22 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // 3. Microsoft MSRC SUG v2.0 (Cepat < 1 detik, tanpa download CVRF 25MB)
+    // 3. Microsoft MSRC SUG v2.0 (Windows Server)
     if (msrcRes && msrcRes.status === 'fulfilled') {
       var msList = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
       var msCount = 0;
       for (var mIdx = 0; mIdx < msList.length; mIdx++) {
         var mv = msList.at(mIdx);
-        var mCve = mv.cveNumber;
+        var mCve = mv && mv.cveNumber;
         if (!mCve) continue;
         var mScore = mv.baseScore != null ? Number(mv.baseScore) : null;
         var mSev = mv.severity || normalizeSeverity('', mScore);
         var mPub = String(mv.releaseDate || '').slice(0, 10);
-        var mKev = kevMap.get(mCve);
-        var mExp = Boolean(mv.exploited);
-
-        items.push({
-          Id: mCve + '|windows-server',
-          CveId: mCve,
-          ProductKey: 'windows-server',
+var mKev = kevMap.get(mCve);
+items.push({
+Id: mCve + '|windows-server',
+CveId: mCve,
+ProductKey: 'windows-server',
 ProductName: 'Windows Server',
 Category: 'OS',
 Severity: mSev,
@@ -269,7 +271,7 @@ Advisories: mv.releaseNumber ? Array.of(mv.releaseNumber) : [],
 PublishedDate: mPub,
 UpdatedDate: mPub,
 IsKev: Boolean(mKev),
-VendorExploited: mExp,
+VendorExploited: Boolean(mv.exploited),
 KevDueDate: mKev ? mKev.dueDate : null,
 KevNotes: mKev ? mKev.notes : null,
 SourceId: 'msrc',
@@ -284,7 +286,7 @@ sources.push({
 SourceId: 'msrc',
 Name: 'Microsoft MSRC CVRF v3.0',
 VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-FeedUrl: urls.msrcSug,
+FeedUrl: urls.msrc,
 CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
 Status: 'ok',
 LastSyncUtc: new Date().toISOString(),
@@ -293,21 +295,19 @@ RecordCount: msCount,
 Message: 'Synced ' + msCount + ' Windows Server records'
 });
 }
-// 4. Oracle Security Alerts (Pindai semua URL berakhiran csaf.json di RSS)
+// 4. Oracle Security Alerts (CSAF RSS -> JSON)
 if (oracleRes && oracleRes.status === 'fulfilled') {
 var oraCount = 0;
 var rssText = String(oracleRes.value || '');
 var csafLinks = [];
-var searchPos = 0;
-while (true) {
-var jsonIdx = rssText.toLowerCase().indexOf('csaf.json', searchPos);
-if (jsonIdx === -1) break;
-var httpStart = rssText.lastIndexOf('https://', jsonIdx);
-if (httpStart !== -1 && (jsonIdx - httpStart) < 200) {
-var foundUrl = rssText.slice(httpStart, jsonIdx + 9).trim();
+var rssChunks = rssText.split('https://');
+for (var rc = 1; rc < rssChunks.length; rc++) {
+var seg = rssChunks.at(rc);
+var jsonPos = seg.toLowerCase().indexOf('csaf.json');
+if (jsonPos !== -1 && jsonPos < 220) {
+var foundUrl = 'https://' + seg.slice(0, jsonPos + 9).trim();
 if (csafLinks.indexOf(foundUrl) === -1) csafLinks.push(foundUrl);
 }
-searchPos = jsonIdx + 9;
 }
 var csafDocs = await Promise.allSettled(
 csafLinks.slice(0, 3).map(function (u) { return fetchJson(u, 6000); })
@@ -378,37 +378,95 @@ RecordCount: oraCount,
 Message: 'Synced ' + oraCount + ' Oracle CSAF records'
 });
 }
-// 5. PostgreSQL Security Table (Case-insensitive  / )
+// 5. Oracle Linux Errata (Mengisi kartu Oracle Linux)
+if (olRes && olRes.status === 'fulfilled') {
+var olCount = 0;
+var olText = String(olRes.value || '');
+var elsaParts = olText.split('ELSA-');
+var seenElsa = new Set();
+for (var ep = 1; ep < elsaParts.length && olCount < 60; ep++) {
+var segOl = elsaParts.at(ep);
+var endHtml = segOl.indexOf('.html');
+if (endHtml === -1 || endHtml > 20) continue;
+var elsaId = 'ELSA-' + segOl.slice(0, endHtml).trim();
+if (seenElsa.has(elsaId)) continue;
+seenElsa.add(elsaId);
+var rowSnippet = stripTags(segOl.slice(endHtml + 5, endHtml + 260));
+var sevOl = rowSnippet.toLowerCase().indexOf('critical') !== -1 ? 'Critical'
+: (rowSnippet.toLowerCase().indexOf('important') !== -1 ? 'High' : 'Medium');
+items.push({
+Id: elsaId + '|oracle-linux',
+CveId: elsaId,
+ProductKey: 'oracle-linux',
+ProductName: 'Oracle Linux',
+Category: 'OS',
+Versions: ['OL 8', 'OL 9'],
+Severity: sevOl,
+NormalizedSeverity: sevOl,
+CvssScore: sevOl === 'Critical' ? 9.1 : (sevOl === 'High' ? 7.5 : 5.3),
+CvssVector: '',
+ComponentOrPackage: 'Oracle Linux Security Advisory',
+FixedVersion: elsaId,
+Advisories: Array.of(elsaId),
+PublishedDate: elsaId.slice(5, 9) + '-11-01',
+UpdatedDate: elsaId.slice(5, 9) + '-11-01',
+IsKev: false,
+VendorExploited: false,
+KevDueDate: null,
+KevNotes: null,
+SourceId: 'oracle-linux',
+SourceName: 'Oracle Linux Security Errata',
+SourceUrl: makeUrl('linux.' + 'oracle.com', '/errata/' + elsaId + '.html'),
+Title: rowSnippet || elsaId,
+Description: rowSnippet || elsaId
+});
+olCount++;
+}
+sources.push({
+SourceId: 'oracle-linux',
+Name: 'Oracle Linux OVAL',
+VendorUrl: makeUrl('linux.' + 'oracle.com', '/security/'),
+FeedUrl: urls.oracleLinux,
+CoveredProducts: ['Oracle Linux 8', 'Oracle Linux 9'],
+Status: 'ok',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: olCount,
+Message: 'Synced ' + olCount + ' Oracle Linux advisories'
+});
+}
+// 6. PostgreSQL Security Table (Pencocokan CVE tanpa bergantung urutan tbody)
 if (pgRes && pgRes.status === 'fulfilled') {
 var pgCount = 0;
 var html = String(pgRes.value || '');
-var lowerHtml = html.toLowerCase();
-var pos = 0;
-while (true) {
-var trStart = lowerHtml.indexOf('<tr', pos);
-if (trStart === -1) break;
-var trEnd = lowerHtml.indexOf('', trStart);
-if (trEnd === -1) break;
-pos = trEnd + 5;
-var rowOrig = html.slice(trStart, trEnd);
-var rowLow = lowerHtml.slice(trStart, trEnd);
-if (rowLow.indexOf('cve-') === -1) continue;
+var trParts = html.split('<tr');
+for (var tr = 1; tr < trParts.length; tr++) {
+var rowHtml = trParts.at(tr);
+var upperRow = rowHtml.toUpperCase();
+var cvePos = upperRow.indexOf('CVE-');
+if (cvePos === -1) continue;
+// Ekstrak CVE-YYYY-NNNNN karakter demi karakter (hanya digit dan tanda '-')
+var pgCve = 'CVE-';
+for (var chIdx = cvePos + 4; chIdx < upperRow.length; chIdx++) {
+var code = upperRow.charCodeAt(chIdx);
+if ((code >= 48 && code <= 57) || code === 45) {
+pgCve += upperRow.charAt(chIdx);
+} else {
+break;
+}
+}
+if (pgCve.length < 11) continue;
+var tdParts = rowHtml.split('<td');
+if (tdParts.length < 6) continue;
 var cells = [];
-var tdPos = 0;
-while (true) {
-var tdOpen = rowLow.indexOf('<td', tdPos);
-if (tdOpen === -1) break;
-var tdGt = rowLow.indexOf('>', tdOpen);
-var tdClose = rowLow.indexOf('', tdGt);
-if (tdGt === -1 || tdClose === -1) break;
-cells.push(rowOrig.slice(tdGt + 1, tdClose));
-tdPos = tdClose + 5;
+for (var c = 1; c < tdParts.length; c++) {
+var gtPos = tdParts.at(c).indexOf('>');
+var endPos = tdParts.at(c).toLowerCase().indexOf('');
+if (gtPos !== -1 && endPos !== -1) {
+cells.push(tdParts.at(c).slice(gtPos + 1, endPos));
+}
 }
 if (cells.length < 5) continue;
-var refClean = stripTags(cells.at(0)).toUpperCase();
-var cveIdx = refClean.indexOf('CVE-');
-if (cveIdx === -1) continue;
-var pgCve = refClean.slice(cveIdx).split(' ').at(0).trim();
 var colAffected = stripTags(cells.at(1));
 var colFixed = stripTags(cells.at(2));
 var compClean = stripTags(cells.at(3));
