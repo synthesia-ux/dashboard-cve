@@ -5,7 +5,11 @@ const HEADERS = {
 };
 
 function makeUrl(host, path, params) {
-  const u = new URL(path, 'https://' + host);
+  var cleanHost = String(host || '')
+    .replace(/^\[([^\]]+)\]\([^)]+\)$/, '$1')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+  var u = new URL(path, 'https://' + cleanHost);
   if (params) {
     Object.keys(params).forEach(function (k) {
       u.searchParams.set(k, params[k]);
