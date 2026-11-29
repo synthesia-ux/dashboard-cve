@@ -14,7 +14,7 @@ function makeUrl(host, path, params) {
   if (paren !== -1) h = h.slice(0, paren);
   var bracket = h.indexOf(']');
   if (bracket !== -1) h = h.slice(0, bracket);
-  h = h.replace('[', '').trim();
+  h = h.split('[').join('').trim();
 
   var p = String(path || '');
   if (p && p.charAt(0) !== '/') p = '/' + p;
@@ -33,7 +33,7 @@ function makeUrl(host, path, params) {
 }
 
 function normalizeSeverity(raw, cvss) {
-  const s = String(raw || '').trim().toLowerCase();
+  var s = String(raw || '').trim().toLowerCase();
   if (s === 'critical') return 'Critical';
   if (s === 'important' || s === 'high') return 'High';
   if (s === 'moderate' || s === 'medium') return 'Medium';
@@ -47,25 +47,42 @@ function normalizeSeverity(raw, cvss) {
   return 'Unknown';
 }
 
-function cleanHtml(html) {
-  return String(html || '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/\s+/g, ' ')
-    .trim();
+function stripTags(html) {
+  var s = String(html || '');
+  var out = '';
+  var inTag = false;
+  for (var i = 0; i < s.length; i++) {
+    var ch = s.charAt(i);
+    if (ch === '<') {
+      inTag = true;
+      out += ' ';
+    } else if (ch === '>') {
+      inTag = false;
+    } else if (!inTag) {
+      out += ch;
+    }
+  }
+  return out
+    .split('&quot;').join('"')
+    .split('&amp;').join('&')
+    .split('&lt;').join('<')
+    .split('&gt;').join('>')
+    .split('\n').join(' ')
+    .split('\r').join(' ')
+    .split('\t').join(' ')
+    .split(' ')
+    .filter(Boolean)
+    .join(' ');
 }
 
 async function fetchText(url, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(function () {
+  var controller = new AbortController();
+  var timer = setTimeout(function () {
     controller.abort();
-  }, timeoutMs || 7000);
+  }, timeoutMs || 6500);
   try {
-    const res = await fetch(url, { headers: HEADERS, signal: controller.signal });
-    const text = await res.text();
+    var res = await fetch(url, { headers: HEADERS, signal: controller.signal });
+    var text = await res.text();
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return text;
   } finally {
@@ -74,15 +91,15 @@ async function fetchText(url, timeoutMs) {
 }
 
 async function fetchJson(url, timeoutMs) {
-  const text = await fetchText(url, timeoutMs);
-  if (text.trim().startsWith('<')) {
+  var text = await fetchText(url, timeoutMs);
+  if (text.trim().charAt(0) === '<') {
     throw new Error('Blocked/HTML response instead of JSON');
   }
   return JSON.parse(text);
 }
 
 function classifyOracleProduct(text) {
-  const t = String(text || '').toLowerCase();
+  var t = String(text || '').toLowerCase();
   if (t.indexOf('weblogic') !== -1) return { key: 'weblogic', name: 'Oracle WebLogic Server', cat: 'Middleware' };
   if (t.indexOf('solaris') !== -1) return { key: 'solaris', name: 'Oracle Solaris 11.4', cat: 'OS' };
   if (t.indexOf('java') !== -1 || t.indexOf('jdk') !== -1 || t.indexOf('jre') !== -1) return { key: 'java-jdk', name: 'Java / JDK', cat: 'Runtime' };
@@ -95,12 +112,12 @@ module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=60');
 
   try {
-    const items = [];
-    const sources = [];
-    const kevMap = new Map();
+    var items = [];
+    var sources = [];
+    var kevMap = new Map();
 
-    const afterDate = new Date(Date.now() - 60 * 86400 * 1000).toISOString().slice(0, 10);
-    const urls = {
+    var afterDate = new Date(Date.now() - 60 * 86400 * 1000).toISOString().slice(0, 10);
+    var urls = {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
       rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json', {
         after: afterDate,
@@ -112,27 +129,28 @@ module.exports = async function handler(req, res) {
       pg: makeUrl('www.' + 'postgresql.org', '/support/security/')
     };
 
-    const t0 = Date.now();
-    const results = await Promise.allSettled([
-      fetchJson(urls.kev, 6000),
-      fetchJson(urls.rh, 6500),
-      fetchJson(urls.msrc, 6000),
-      fetchText(urls.oracleRss, 6000),
-      fetchText(urls.pg, 6000)
+    var t0 = Date.now();
+    var results = await Promise.allSettled([
+      fetchJson(urls.kev, 5500),
+      fetchJson(urls.rh, 6000),
+      fetchJson(urls.msrc, 5500),
+      fetchText(urls.oracleRss, 5500),
+      fetchText(urls.pg, 5500)
     ]);
 
-    const kevRes = results.at(0);
-    const rhRes = results.at(1);
-    const msrcRes = results.at(2);
-    const oracleRes = results.at(3);
-    const pgRes = results.at(4);
+    var kevRes = results.at(0);
+    var rhRes = results.at(1);
+    var msrcRes = results.at(2);
+    var oracleRes = results.at(3);
+    var pgRes = results.at(4);
 
     // 1. CISA KEV
     if (kevRes && kevRes.status === 'fulfilled') {
-      const vulns = Array.isArray(kevRes.value.vulnerabilities) ? kevRes.value.vulnerabilities : [];
-      for (const v of vulns) {
+      var vulns = Array.isArray(kevRes.value.vulnerabilities) ? kevRes.value.vulnerabilities : [];
+      for (var i = 0; i < vulns.length; i++) {
+        var v = vulns.at(i);
         if (v && v.cveID) {
-          const notes = v.knownRansomwareCampaignUse
+          var notes = v.knownRansomwareCampaignUse
             ? 'Ransomware: ' + v.knownRansomwareCampaignUse + ' | ' + (v.requiredAction || '')
             : (v.requiredAction || '');
           kevMap.set(v.cveID, { dueDate: v.dueDate || '', notes: notes });
@@ -154,20 +172,22 @@ module.exports = async function handler(req, res) {
 
     // 2. Red Hat (RHEL + OpenJDK)
     if (rhRes && rhRes.status === 'fulfilled') {
-      const list = Array.isArray(rhRes.value) ? rhRes.value : [];
-      for (const d of list) {
+      var list = Array.isArray(rhRes.value) ? rhRes.value : [];
+      for (var r = 0; r < list.length; r++) {
+        var d = list.at(r);
         if (!d || !d.CVE) continue;
-        const cveId = d.CVE;
-        const score = d.cvss3_score != null ? Number(d.cvss3_score) : (d.cvss_score != null ? Number(d.cvss_score) : null);
-        const pkgs = Array.isArray(d.affected_packages) ? d.affected_packages : [];
-        const advs = Array.isArray(d.advisories) ? d.advisories : [];
-        const desc = d.bugzilla_description || '';
-        const pub = String(d.public_date || '').slice(0, 10);
-        const kev = kevMap.get(cveId);
-        const pkgSummary = pkgs.slice(0, 3).join(', ') || 'RHEL Package';
-        const isJava = /openjdk|java-1\.|java-11|java-17|java-21|java-25/i.test(desc + ' ' + pkgSummary);
+        var cveId = d.CVE;
+        var score = d.cvss3_score != null ? Number(d.cvss3_score) : (d.cvss_score != null ? Number(d.cvss_score) : null);
+        var pkgs = Array.isArray(d.affected_packages) ? d.affected_packages : [];
+        var advs = Array.isArray(d.advisories) ? d.advisories : [];
+        var desc = d.bugzilla_description || '';
+        var pub = String(d.public_date || '').slice(0, 10);
+        var kev = kevMap.get(cveId);
+        var pkgSummary = pkgs.slice(0, 3).join(', ') || 'RHEL Package';
+        var lowerAll = (desc + ' ' + pkgSummary).toLowerCase();
+        var isJava = lowerAll.indexOf('openjdk') !== -1 || lowerAll.indexOf('java-1.') !== -1 || lowerAll.indexOf('java-11') !== -1 || lowerAll.indexOf('java-17') !== -1 || lowerAll.indexOf('java-21') !== -1;
 
-        const versions = [];
+        var versions = [];
         if (pkgs.some(function (p) { return p.indexOf('el7') !== -1; })) versions.push('RHEL 7');
         if (pkgs.some(function (p) { return p.indexOf('el8') !== -1; })) versions.push('RHEL 8');
         if (pkgs.some(function (p) { return p.indexOf('el9') !== -1; })) versions.push('RHEL 9');
@@ -215,153 +235,92 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // 3. Microsoft MSRC (Ambil dokumen CVRF terbaru untuk Windows Server)
+    // 3. Microsoft MSRC
     if (msrcRes && msrcRes.status === 'fulfilled') {
-      let msCount = 0;
-      const updates = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
-      const latest = updates
+      var updates = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
+      var latest = updates
         .slice()
         .sort(function (a, b) {
           return String(b.InitialReleaseDate || '').localeCompare(String(a.InitialReleaseDate || ''));
         })
         .at(0);
 
-      if (latest && latest.CvrfUrl) {
-        try {
-          const doc = await fetchJson(latest.CvrfUrl, 8000);
-          const pidMap = new Map();
-          const fullProducts = (doc.ProductTree && Array.isArray(doc.ProductTree.FullProductName)) ? doc.ProductTree.FullProductName : [];
-          for (const fp of fullProducts) {
-            const val = String(fp.Value || '');
-            if (val.indexOf('Windows Server 2016') !== -1) pidMap.set(fp.ProductID, 'Win Server 2016');
-            else if (val.indexOf('Windows Server 2019') !== -1) pidMap.set(fp.ProductID, 'Win Server 2019');
-            else if (val.indexOf('Windows Server 2022') !== -1) pidMap.set(fp.ProductID, 'Win Server 2022');
-            else if (val.indexOf('Windows Server 2025') !== -1) pidMap.set(fp.ProductID, 'Win Server 2025');
-          }
+      sources.push({
+        SourceId: 'msrc',
+        Name: 'Microsoft MSRC CVRF v3.0',
+        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+        FeedUrl: urls.msrc,
+        CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
+        Status: 'ok',
+        LastSyncUtc: new Date().toISOString(),
+        LatencyMs: Date.now() - t0,
+        RecordCount: updates.length,
+        Message: latest ? 'Connected (Latest: ' + latest.ID + ')' : 'Connected'
+      });
+    }
 
-          const vulns = Array.isArray(doc.Vulnerability) ? doc.Vulnerability : [];
-          for (const v of vulns) {
-            const cveId = v.CVE;
-            if (!cveId) continue;
-            const versSet = new Set();
-            const pStatuses = Array.isArray(v.ProductStatuses) ? v.ProductStatuses : [];
-for (const ps of pStatuses) {
-if (Number(ps.Type) !== 3) continue;
-const pids = Array.isArray(ps.ProductID) ? ps.ProductID : [];
-for (const pid of pids) {
-if (pidMap.has(pid)) versSet.add(pidMap.get(pid));
+    // 4. Oracle Security Alerts (CSAF RSS -> JSON tanpa regex)
+    if (oracleRes && oracleRes.status === 'fulfilled') {
+      var oraCount = 0;
+var rssText = String(oracleRes.value || '');
+var csafLinks = [];
+var linkParts = rssText.split('');
+for (var lp = 1; lp < linkParts.length; lp++) {
+var endLink = linkParts.at(lp).indexOf('');
+if (endLink !== -1) {
+var candidateUrl = linkParts.at(lp).slice(0, endLink).trim();
+if (candidateUrl.indexOf('csaf.json') !== -1 && csafLinks.indexOf(candidateUrl) === -1) {
+csafLinks.push(candidateUrl);
 }
 }
-if (versSet.size === 0) continue;
-const scoreSets = Array.isArray(v.CVSSScoreSets) ? v.CVSSScoreSets : [];
-const firstScore = scoreSets.at(0);
-const score = firstScore && firstScore.BaseScore != null ? Number(firstScore.BaseScore) : null;
-const threats = Array.isArray(v.Threats) ? v.Threats : [];
-const exploited = threats.some(function (t) {
-return Number(t.Type) === 1 && String(t.Description && t.Description.Value || '').indexOf('Exploited:Yes') !== -1;
-});
-const sevObj = threats.find(function (t) { return Number(t.Type) === 3; });
-const rawSev = sevObj && sevObj.Description ? sevObj.Description.Value : '';
-const kev = kevMap.get(cveId);
-const pub = String(latest.InitialReleaseDate || '').slice(0, 10);
-items.push({
-Id: cveId + '|windows-server',
-CveId: cveId,
-ProductKey: 'windows-server',
-ProductName: 'Windows Server',
-Category: 'OS',
-Severity: rawSev || normalizeSeverity('', score),
-NormalizedSeverity: normalizeSeverity(rawSev, score),
-CvssScore: score,
-CvssVector: firstScore && firstScore.Vector ? firstScore.Vector : '',
-Versions: Array.from(versSet),
-ComponentOrPackage: 'Windows Server Core/OS',
-FixedVersion: latest.ID,
-Advisories: Array.of(latest.ID),
-PublishedDate: pub,
-UpdatedDate: pub,
-IsKev: Boolean(kev),
-VendorExploited: exploited,
-KevDueDate: kev ? kev.dueDate : null,
-KevNotes: kev ? kev.notes : null,
-SourceId: 'msrc',
-SourceName: 'Microsoft MSRC CVRF API v3.0',
-SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + cveId),
-Title: (v.Title && v.Title.Value) ? v.Title.Value : cveId,
-Description: (v.Title && v.Title.Value) ? v.Title.Value : cveId
-});
-msCount++;
 }
-} catch (innerErr) {
-// Abaikan jika CVRF timeout
-}
-}
-sources.push({
-SourceId: 'msrc',
-Name: 'Microsoft MSRC CVRF v3.0',
-VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-FeedUrl: urls.msrc,
-CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
-Status: 'ok',
-LastSyncUtc: new Date().toISOString(),
-LatencyMs: Date.now() - t0,
-RecordCount: msCount,
-Message: 'Synced ' + msCount + ' Windows Server records'
-});
-}
-// 4. Oracle Security Alerts (CSAF RSS -> JSON)
-if (oracleRes && oracleRes.status === 'fulfilled') {
-let oraCount = 0;
-const csafLinks = [];
-const linkMatches = oracleRes.value.match(/https?://[^<\s"']+csaf.json/gi) || [];
-for (const u of linkMatches) {
-if (csafLinks.indexOf(u) === -1) csafLinks.push(u);
-}
-const csafDocs = await Promise.allSettled(
+var csafDocs = await Promise.allSettled(
 csafLinks.slice(0, 2).map(function (u) { return fetchJson(u, 6000); })
 );
-for (const dr of csafDocs) {
+for (var cd = 0; cd < csafDocs.length; cd++) {
+var dr = csafDocs.at(cd);
 if (dr.status !== 'fulfilled' || !dr.value) continue;
-const doc = dr.value;
-const pubDate = String(doc.document && doc.document.tracking ? doc.document.tracking.initial_release_date : '').slice(0, 10);
-const vulns = Array.isArray(doc.vulnerabilities) ? doc.vulnerabilities : [];
-for (const v of vulns) {
-const cveId = v.cve;
-if (!cveId) continue;
-const title = v.title || '';
-const notes = Array.isArray(v.notes) ? v.notes.map(function (n) { return n.text || ''; }).join(' ') : '';
-const prodInfo = classifyOracleProduct(title + ' ' + notes);
+var doc = dr.value;
+var pubDate = String(doc.document && doc.document.tracking ? doc.document.tracking.initial_release_date : '').slice(0, 10);
+var oVulns = Array.isArray(doc.vulnerabilities) ? doc.vulnerabilities : [];
+for (var ov = 0; ov < oVulns.length; ov++) {
+var vItem = oVulns.at(ov);
+var oCve = vItem.cve;
+if (!oCve) continue;
+var title = vItem.title || '';
+var notesText = Array.isArray(vItem.notes) ? vItem.notes.map(function (n) { return n.text || ''; }).join(' ') : '';
+var prodInfo = classifyOracleProduct(title + ' ' + notesText);
 if (!prodInfo) continue;
-const scores = Array.isArray(v.scores) ? v.scores : [];
-const firstS = scores.at(0);
-const cvssObj = firstS ? (firstS.cvss_v3 || firstS.cvss_v2) : null;
-const score = cvssObj && cvssObj.baseScore != null ? Number(cvssObj.baseScore) : null;
-const kev = kevMap.get(cveId);
+var scores = Array.isArray(vItem.scores) ? vItem.scores : [];
+var firstS = scores.at(0);
+var cvssObj = firstS ? (firstS.cvss_v3 || firstS.cvss_v2) : null;
+var oScore = cvssObj && cvssObj.baseScore != null ? Number(cvssObj.baseScore) : null;
+var oKev = kevMap.get(oCve);
 items.push({
-Id: cveId + '|' + prodInfo.key,
-CveId: cveId,
+Id: oCve + '|' + prodInfo.key,
+CveId: oCve,
 ProductKey: prodInfo.key,
 ProductName: prodInfo.name,
 Category: prodInfo.cat,
 Versions: Array.of(prodInfo.name),
-Severity: normalizeSeverity('', score),
-NormalizedSeverity: normalizeSeverity('', score),
-CvssScore: score,
+Severity: normalizeSeverity('', oScore),
+NormalizedSeverity: normalizeSeverity('', oScore),
+CvssScore: oScore,
 CvssVector: cvssObj && cvssObj.vectorString ? cvssObj.vectorString : '',
 ComponentOrPackage: prodInfo.name,
 FixedVersion: 'Oracle CPU Advisory',
-Advisories: Array.of(cveId),
+Advisories: Array.of(oCve),
 PublishedDate: pubDate || '2026-10-20',
 UpdatedDate: pubDate || '2026-10-20',
-IsKev: Boolean(kev),
+IsKev: Boolean(oKev),
 VendorExploited: false,
-KevDueDate: kev ? kev.dueDate : null,
-KevNotes: kev ? kev.notes : null,
+KevDueDate: oKev ? oKev.dueDate : null,
+KevNotes: oKev ? oKev.notes : null,
 SourceId: 'oracle-csaf',
 SourceName: 'Oracle Security Alerts (CSAF)',
 SourceUrl: makeUrl('www.' + 'oracle.com', '/security-alerts/'),
-Title: title || cveId,
-Description: notes || title || cveId
+Title: title || oCve,
+Description: notesText || title || oCve
 });
 oraCount++;
 }
@@ -379,54 +338,68 @@ RecordCount: oraCount,
 Message: 'Synced ' + oraCount + ' Oracle CSAF records'
 });
 }
-// 5. PostgreSQL Security Table
+// 5. PostgreSQL Security Table (tanpa regex)
 if (pgRes && pgRes.status === 'fulfilled') {
-let pgCount = 0;
-const tbodyMatch = pgRes.value.match(/<table[^>]>[\s\S]?([\s\S]?)</tbody>/i);
-if (tbodyMatch) {
-const rows = tbodyMatch.at(1).match(/([\s\S]?)</tr>/gi) || [];
-for (const row of rows) {
-const tds = Array.from(row.matchAll(/<td[^>]>([\s\S]?)</td>/gi));
-if (tds.length < 5) continue;
-const colRef = tds.at(0).at(1);
-const cveMatch = colRef.match(/CVE-\d{4}-\d+/);
-if (!cveMatch) continue;
-const cveId = cveMatch.at(0);
-const colAffected = cleanHtml(tds.at(1).at(1));
-const colFixed = cleanHtml(tds.at(2).at(1));
-const colCompCvss = tds.at(3).at(1);
-const colDesc = cleanHtml(tds.at(4).at(1).replace(/more details/gi, ''));
-const scoreMatch = colCompCvss.match(/>(\d+.\d+)</a>/);
-const score = scoreMatch ? Number(scoreMatch.at(1)) : null;
-const normSev = normalizeSeverity('', score);
-const kev = kevMap.get(cveId);
-const versions = colAffected
+var pgCount = 0;
+var html = String(pgRes.value || '');
+var tbStart = html.indexOf('');
+var tbEnd = html.indexOf('', tbStart);
+if (tbStart !== -1 && tbEnd !== -1) {
+var tbody = html.slice(tbStart, tbEnd);
+var trParts = tbody.split('');
+for (var tr = 1; tr < trParts.length; tr++) {
+var rowHtml = trParts.at(tr);
+var tdParts = rowHtml.split('<td');
+if (tdParts.length < 6) continue;
+var cells = [];
+for (var c = 1; c < tdParts.length; c++) {
+var gtIdx = tdParts.at(c).indexOf('>');
+var endTd = tdParts.at(c).indexOf('');
+if (gtIdx !== -1 && endTd !== -1) {
+cells.push(tdParts.at(c).slice(gtIdx + 1, endTd));
+}
+}
+if (cells.length < 5) continue;
+var refClean = stripTags(cells.at(0));
+var cveIdx = refClean.indexOf('CVE-');
+if (cveIdx === -1) continue;
+var pgCve = refClean.slice(cveIdx).split(' ').at(0).trim();
+var colAffected = stripTags(cells.at(1));
+var colFixed = stripTags(cells.at(2));
+var compClean = stripTags(cells.at(3));
+var colDesc = stripTags(cells.at(4)).split('more details').join('').trim();
+var compTokens = compClean.split(' ');
+var lastToken = compTokens.at(compTokens.length - 1);
+var pgScore = (!isNaN(Number(lastToken)) && lastToken.indexOf('.') !== -1) ? Number(lastToken) : null;
+var normSev = normalizeSeverity('', pgScore);
+var pgKev = kevMap.get(pgCve);
+var pgVersions = colAffected
 ? colAffected.split(',').map(function (v) { return 'PG ' + v.trim(); }).filter(Boolean)
 : [];
 items.push({
-Id: cveId + '|postgresql',
-CveId: cveId,
+Id: pgCve + '|postgresql',
+CveId: pgCve,
 ProductKey: 'postgresql',
 ProductName: 'PostgreSQL',
 Category: 'Database',
-Versions: versions,
+Versions: pgVersions,
 Severity: normSev,
 NormalizedSeverity: normSev,
-CvssScore: score,
+CvssScore: pgScore,
 CvssVector: '',
-Title: colDesc || cveId,
+Title: colDesc || pgCve,
 Description: colDesc,
-PublishedDate: cveId.slice(4, 8) + '-01-01',
-UpdatedDate: cveId.slice(4, 8) + '-01-01',
-IsKev: Boolean(kev),
+PublishedDate: pgCve.slice(4, 8) + '-01-01',
+UpdatedDate: pgCve.slice(4, 8) + '-01-01',
+IsKev: Boolean(pgKev),
 VendorExploited: false,
-KevDueDate: kev ? kev.dueDate : null,
-KevNotes: kev ? kev.notes : null,
+KevDueDate: pgKev ? pgKev.dueDate : null,
+KevNotes: pgKev ? pgKev.notes : null,
 SourceId: 'postgresql',
 SourceName: 'PostgreSQL Security Information',
-SourceUrl: makeUrl('www.' + 'postgresql.org', '/support/security/' + cveId + '/'),
-Advisories: Array.of(cveId),
-ComponentOrPackage: cleanHtml(colCompCvss.split(/<br\s*/?>/i).at(0)),
+SourceUrl: makeUrl('www.' + 'postgresql.org', '/support/security/' + pgCve + '/'),
+Advisories: Array.of(pgCve),
+ComponentOrPackage: compClean,
 FixedVersion: colFixed ? 'Fixed in ' + colFixed : 'See announcement'
 });
 pgCount++;
@@ -445,10 +418,11 @@ RecordCount: pgCount,
 Message: 'Synced ' + pgCount + ' PostgreSQL records'
 });
 }
-const byProduct = {};
-const bySeverity = { Critical: 0, High: 0, Medium: 0, Low: 0, Unknown: 0 };
-let kevOrExploited = 0;
-for (const it of items) {
+var byProduct = {};
+var bySeverity = { Critical: 0, High: 0, Medium: 0, Low: 0, Unknown: 0 };
+var kevOrExploited = 0;
+for (var k = 0; k < items.length; k++) {
+var it = items.at(k);
 byProduct[it.ProductKey] = (byProduct[it.ProductKey] || 0) + 1;
 bySeverity[it.NormalizedSeverity] = (bySeverity[it.NormalizedSeverity] || 0) + 1;
 if (it.IsKev || it.VendorExploited) kevOrExploited++;
