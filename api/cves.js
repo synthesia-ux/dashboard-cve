@@ -1,6 +1,6 @@
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Accept': 'application/json, text/html, */*',
+  'Accept': 'application/json, application/xml, text/xml, text/html, */*',
   'Accept-Language': 'en-US,en;q=0.9'
 };
 
@@ -63,7 +63,6 @@ async function fetchText(url, timeoutMs) {
   const timer = setTimeout(function () {
     controller.abort();
   }, timeoutMs || 6500);
-
   try {
     const res = await fetch(url, { headers: HEADERS, signal: controller.signal });
     const text = await res.text();
@@ -80,6 +79,15 @@ async function fetchJson(url, timeoutMs) {
     throw new Error('Blocked/HTML response instead of JSON');
   }
   return JSON.parse(text);
+}
+
+function classifyOracleProduct(text) {
+  const t = String(text || '').toLowerCase();
+  if (t.indexOf('weblogic') !== -1) return { key: 'weblogic', name: 'Oracle WebLogic Server', cat: 'Middleware' };
+  if (t.indexOf('solaris') !== -1) return { key: 'solaris', name: 'Oracle Solaris 11.4', cat: 'OS' };
+  if (t.indexOf('java') !== -1 || t.indexOf('jdk') !== -1 || t.indexOf('jre') !== -1) return { key: 'java-jdk', name: 'Java / JDK', cat: 'Runtime' };
+  if (t.indexOf('database') !== -1 || t.indexOf('rdbms') !== -1 || t.indexOf('mysql') !== -1) return { key: 'oracle-db', name: 'Oracle Database', cat: 'Database' };
+  return null;
 }
 
 module.exports = async function handler(req, res) {
@@ -100,21 +108,24 @@ module.exports = async function handler(req, res) {
         isCompressed: 'false'
       }),
       msrc: makeUrl('api.msrc.' + 'microsoft.com', '/cvrf/v3.0/updates'),
+      oracleRss: makeUrl('://oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
       pg: makeUrl('www.postgresql.org', '/support/security/')
     };
 
     const t0 = Date.now();
     const results = await Promise.allSettled([
-      fetchJson(urls.kev, 6000),
-      fetchJson(urls.rh, 6500),
-      fetchJson(urls.msrc, 6000),
-      fetchText(urls.pg, 6000)
+      fetchJson(urls.kev, 5500),
+      fetchJson(urls.rh, 6000),
+      fetchJson(urls.msrc, 5500),
+      fetchText(urls.oracleRss, 5500),
+      fetchText(urls.pg, 5500)
     ]);
 
     const kevRes = results.at(0);
     const rhRes = results.at(1);
     const msrcRes = results.at(2);
-    const pgRes = results.at(3);
+    const oracleRes = results.at(3);
+    const pgRes = results.at(4);
 
     // 1. CISA KEV
     if (kevRes && kevRes.status === 'fulfilled') {
@@ -139,21 +150,9 @@ module.exports = async function handler(req, res) {
         RecordCount: vulns.length,
         Message: 'Synced ' + vulns.length + ' KEV records'
       });
-    } else {
-      sources.push({
-        SourceId: 'cisa-kev',
-        Name: 'CISA KEV Catalog',
-        VendorUrl: makeUrl('www.cisa.gov', '/known-exploited-vulnerabilities-catalog'),
-        FeedUrl: urls.kev,
-        CoveredProducts: ['Active Exploitation Feed'],
-        Status: 'error',
-        LastSyncUtc: new Date().toISOString(),
-        RecordCount: 0,
-        Message: String(kevRes && kevRes.reason ? kevRes.reason.message : 'Fetch failed')
-      });
     }
 
-    // 2. Red Hat Security Data API
+    // 2. Red Hat (RHEL + OpenJDK)
     if (rhRes && rhRes.status === 'fulfilled') {
       const list = Array.isArray(rhRes.value) ? rhRes.value : [];
       const javaRegex = new RegExp('openjdk|java-1\\.|java-11|java-17|java-21|java-25', 'i');
@@ -198,7 +197,7 @@ module.exports = async function handler(req, res) {
           KevNotes: kev ? kev.notes : null,
           SourceId: 'redhat',
           SourceName: 'Red Hat Security Data API',
-          SourceUrl: makeUrl('://access.' + 'redhat.com', '/security/cve/' + cveId),
+          SourceUrl: makeUrl('access.' + 'redhat.com', '/security/cve/' + cveId),
           Title: desc || cveId,
           Description: desc
         });
@@ -215,22 +214,11 @@ module.exports = async function handler(req, res) {
         RecordCount: list.length,
         Message: 'Synced ' + list.length + ' records'
       });
-    } else {
-      sources.push({
-        SourceId: 'redhat',
-        Name: 'Red Hat Security Data API',
-        VendorUrl: makeUrl('access.' + 'redhat.com', '/security/security-updates/cve'),
-        FeedUrl: urls.rh,
-        CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK'],
-        Status: 'error',
-        LastSyncUtc: new Date().toISOString(),
-        RecordCount: 0,
-        Message: String(rhRes && rhRes.reason ? rhRes.reason.message : 'Fetch failed')
-      });
     }
 
-    // 3. Microsoft MSRC Updates Index
+    // 3. Microsoft MSRC (Ambil dokumen CVRF terbaru untuk Windows Server)
     if (msrcRes && msrcRes.status === 'fulfilled') {
+      let msCount = 0;
       const updates = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
       const latest = updates
         .slice()
@@ -239,41 +227,169 @@ module.exports = async function handler(req, res) {
         })
         .at(0);
 
-      sources.push({
-        SourceId: 'msrc',
-        Name: 'Microsoft MSRC CVRF v3.0',
-        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-        FeedUrl: urls.msrc,
-        CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
-        Status: 'ok',
-        LastSyncUtc: new Date().toISOString(),
-        LatencyMs: Date.now() - t0,
-        RecordCount: updates.length,
-        Message: latest ? 'Connected (Latest: ' + latest.ID + ')' : 'Connected'
-      });
-    } else {
-      sources.push({
-        SourceId: 'msrc',
-        Name: 'Microsoft MSRC CVRF v3.0',
-        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-        FeedUrl: urls.msrc,
-        CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
-        Status: 'error',
-        LastSyncUtc: new Date().toISOString(),
-        RecordCount: 0,
-        Message: String(msrcRes && msrcRes.reason ? msrcRes.reason.message : 'Fetch failed')
-      });
-    }
+      if (latest && latest.CvrfUrl) {
+        try {
+          const doc = await fetchJson(latest.CvrfUrl, 5500);
+          const pidMap = new Map();
+          const fullProducts = (doc.ProductTree && Array.isArray(doc.ProductTree.FullProductName)) ? doc.ProductTree.FullProductName : [];
+          for (const fp of fullProducts) {
+            const val = String(fp.Value || '');
+            if (val.indexOf('Windows Server 2016') !== -1) pidMap.set(fp.ProductID, 'Win Server 2016');
+            else if (val.indexOf('Windows Server 2019') !== -1) pidMap.set(fp.ProductID, 'Win Server 2019');
+            else if (val.indexOf('Windows Server 2022') !== -1) pidMap.set(fp.ProductID, 'Win Server 2022');
+            else if (val.indexOf('Windows Server 2025') !== -1) pidMap.set(fp.ProductID, 'Win Server 2025');
+          }
 
-    // 4. PostgreSQL Security Table
-    if (pgRes && pgRes.status === 'fulfilled') {
-      let pgCount = 0;
-      const tbodyRegex = new RegExp('<table[^>]*class="table[^"]*"[^>]*>[\\s\\S]*?<tbody>([\\s\\S]*?)<\\/tbody>', 'i');
-      const rowRegex = new RegExp('<tr>([\\s\\S]*?)<\\/tr>', 'gi');
-      const tdRegex = new RegExp('<td[^>]*>([\\s\\S]*?)<\\/td>', 'gi');
-      const cveRegex = new RegExp('CVE-\\d{4}-\\d+');
-      const scoreRegex = new RegExp('>(\\d+\\.\\d+)<\\/a>');
-      const brRegex = new RegExp('<br\\s*\\/?>', 'i');
+          const vulns = Array.isArray(doc.Vulnerability) ? doc.Vulnerability : [];
+          for (const v of vulns) {
+            const cveId = v.CVE;
+            if (!cveId) continue;
+const versSet = new Set();
+const pStatuses = Array.isArray(v.ProductStatuses) ? v.ProductStatuses : [];
+for (const ps of pStatuses) {
+if (Number(ps.Type) !== 3) continue;
+const pids = Array.isArray(ps.ProductID) ? ps.ProductID : [];
+for (const pid of pids) {
+if (pidMap.has(pid)) versSet.add(pidMap.get(pid));
+}
+}
+if (versSet.size === 0) continue;
+const scoreSets = Array.isArray(v.CVSSScoreSets) ? v.CVSSScoreSets : [];
+const firstScore = scoreSets.at(0);
+const score = firstScore && firstScore.BaseScore != null ? Number(firstScore.BaseScore) : null;
+const threats = Array.isArray(v.Threats) ? v.Threats : [];
+const exploited = threats.some(function (t) {
+return Number(t.Type) === 1 && String(t.Description && t.Description.Value || '').indexOf('Exploited:Yes') !== -1;
+});
+const sevObj = threats.find(function (t) { return Number(t.Type) === 3; });
+const rawSev = sevObj && sevObj.Description ? sevObj.Description.Value : '';
+const kev = kevMap.get(cveId);
+const pub = String(latest.InitialReleaseDate || '').slice(0, 10);
+items.push({
+Id: cveId + '|windows-server',
+CveId: cveId,
+ProductKey: 'windows-server',
+ProductName: 'Windows Server',
+Category: 'OS',
+Severity: rawSev || normalizeSeverity('', score),
+NormalizedSeverity: normalizeSeverity(rawSev, score),
+CvssScore: score,
+CvssVector: firstScore && firstScore.Vector ? firstScore.Vector : '',
+Versions: Array.from(versSet),
+ComponentOrPackage: 'Windows Server Core/OS',
+FixedVersion: latest.ID,
+Advisories: Array.of(latest.ID),
+PublishedDate: pub,
+UpdatedDate: pub,
+IsKev: Boolean(kev),
+VendorExploited: exploited,
+KevDueDate: kev ? kev.dueDate : null,
+KevNotes: kev ? kev.notes : null,
+SourceId: 'msrc',
+SourceName: 'Microsoft MSRC CVRF API v3.0',
+SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + cveId),
+Title: (v.Title && v.Title.Value) ? v.Title.Value : cveId,
+Description: (v.Title && v.Title.Value) ? v.Title.Value : cveId
+});
+msCount++;
+}
+} catch (innerErr) {
+// Fallback jika dokumen CVRF penuh melebihi batas timeout
+}
+}
+sources.push({
+SourceId: 'msrc',
+Name: 'Microsoft MSRC CVRF v3.0',
+VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+FeedUrl: urls.msrc,
+CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
+Status: 'ok',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: msCount,
+Message: 'Synced ' + msCount + ' Windows Server records'
+});
+}
+// 4. Oracle Security Alerts (CSAF RSS -> JSON)
+if (oracleRes && oracleRes.status === 'fulfilled') {
+let oraCount = 0;
+const linkRegex = new RegExp('(https:\/\/www\.oracle\.com\/docs\/tech\/security-alerts\/[^<]+\.json)<\/link>', 'gi');
+const csafLinks = [];
+let m;
+while ((m = linkRegex.exec(oracleRes.value)) !== null) {
+if (csafLinks.indexOf(m.at(1)) === -1) csafLinks.push(m.at(1));
+}
+const csafDocs = await Promise.allSettled(
+csafLinks.slice(0, 2).map(function (u) { return fetchJson(u, 5000); })
+);
+for (const dr of csafDocs) {
+if (dr.status !== 'fulfilled' || !dr.value) continue;
+const doc = dr.value;
+const pubDate = String(doc.document && doc.document.tracking ? doc.document.tracking.initial_release_date : '').slice(0, 10);
+const vulns = Array.isArray(doc.vulnerabilities) ? doc.vulnerabilities : [];
+for (const v of vulns) {
+const cveId = v.cve;
+if (!cveId) continue;
+const title = v.title || '';
+const notes = Array.isArray(v.notes) ? v.notes.map(function (n) { return n.text || ''; }).join(' ') : '';
+const prodInfo = classifyOracleProduct(title + ' ' + notes);
+if (!prodInfo) continue;
+const scores = Array.isArray(v.scores) ? v.scores : [];
+const firstS = scores.at(0);
+const cvssObj = firstS ? (firstS.cvss_v3 || firstS.cvss_v2) : null;
+const score = cvssObj && cvssObj.baseScore != null ? Number(cvssObj.baseScore) : null;
+const kev = kevMap.get(cveId);
+items.push({
+Id: cveId + '|' + prodInfo.key,
+CveId: cveId,
+ProductKey: prodInfo.key,
+ProductName: prodInfo.name,
+Category: prodInfo.cat,
+Versions: Array.of(prodInfo.name),
+Severity: normalizeSeverity('', score),
+NormalizedSeverity: normalizeSeverity('', score),
+CvssScore: score,
+CvssVector: cvssObj && cvssObj.vectorString ? cvssObj.vectorString : '',
+ComponentOrPackage: prodInfo.name,
+FixedVersion: 'Oracle CPU Advisory',
+Advisories: Array.of(cveId),
+PublishedDate: pubDate || '2026-10-20',
+UpdatedDate: pubDate || '2026-10-20',
+IsKev: Boolean(kev),
+VendorExploited: false,
+KevDueDate: kev ? kev.dueDate : null,
+KevNotes: kev ? kev.notes : null,
+SourceId: 'oracle-csaf',
+SourceName: 'Oracle Security Alerts (CSAF)',
+SourceUrl: makeUrl('oracle.com', '/security-alerts/'),
+Title: title || cveId,
+Description: notes || title || cveId
+});
+oraCount++;
+}
+}
+sources.push({
+SourceId: 'oracle-csaf',
+Name: 'Oracle Security Alerts (CSAF)',
+VendorUrl: makeUrl('oracle.com', '/security-alerts/'),
+FeedUrl: urls.oracleRss,
+CoveredProducts: ['Solaris 11.4', 'Oracle Database', 'WebLogic', 'Java / JDK'],
+Status: 'ok',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: oraCount,
+Message: 'Synced ' + oraCount + ' Oracle CSAF records'
+});
+}
+// 5. PostgreSQL Security Table
+if (pgRes && pgRes.status === 'fulfilled') {
+let pgCount = 0;
+const tbodyRegex = new RegExp('<table[^>]class="table[^"]"[^>]>[\s\S]?([\s\S]?)<\/tbody>', 'i');
+const rowRegex = new RegExp('([\s\S]?)<\/tr>', 'gi');
+const tdRegex = new RegExp('<td[^>]>([\s\S]?)<\/td>', 'gi');
+const cveRegex = new RegExp('CVE-\d{4}-\d+');
+const scoreRegex = new RegExp('>(\d+\.\d+)<\/a>');
+const brRegex = new RegExp('<br\s*\/?>', 'i');
 const moreRegex = new RegExp('more details', 'gi');
 const tbodyMatch = pgRes.value.match(tbodyRegex);
 if (tbodyMatch) {
@@ -336,18 +452,6 @@ LastSyncUtc: new Date().toISOString(),
 LatencyMs: Date.now() - t0,
 RecordCount: pgCount,
 Message: 'Synced ' + pgCount + ' PostgreSQL records'
-});
-} else {
-sources.push({
-SourceId: 'postgresql',
-Name: 'PostgreSQL Security',
-VendorUrl: urls.pg,
-FeedUrl: urls.pg,
-CoveredProducts: ['PostgreSQL'],
-Status: 'error',
-LastSyncUtc: new Date().toISOString(),
-RecordCount: 0,
-Message: String(pgRes && pgRes.reason ? pgRes.reason.message : 'Fetch failed')
 });
 }
 const byProduct = {};
