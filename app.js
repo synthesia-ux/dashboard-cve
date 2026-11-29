@@ -14,6 +14,7 @@
       group: 'os',
       versions: ['2016', '2019', '2022', '2025']
     },
+    { key: 'sql-server',name: 'Microsoft SQL Server', vendor: 'api.msrc.microsoft.com', group: 'app', versions: ['SQL 2016', 'SQL 2017', 'SQL 2019', 'SQL 2022'] },
     {
       key: 'solaris',
       name: 'Oracle Solaris 11.4',
