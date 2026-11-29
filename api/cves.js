@@ -4,7 +4,7 @@ const HEADERS = {
   'Accept-Language': 'en-US,en;q=0.9'
 };
 
-function makeUrl(host, path, params) {
+function makeUrl(host, path) {
   var h = String(host || '');
   var start = h.indexOf('://');
   if (start !== -1) h = h.slice(start + 3);
@@ -18,18 +18,7 @@ function makeUrl(host, path, params) {
 
   var p = String(path || '');
   if (p && p.charAt(0) !== '/') p = '/' + p;
-
-  var url = 'https://' + h + p;
-  if (params) {
-    var qs = [];
-    Object.keys(params).forEach(function (k) {
-      qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k]));
-    });
-    if (qs.length > 0) {
-      url += (url.indexOf('?') === -1 ? '?' : '&') + qs.join('&');
-    }
-  }
-  return url;
+  return 'https://' + h + p;
 }
 
 function normalizeSeverity(raw, cvss) {
@@ -79,7 +68,7 @@ async function fetchText(url, timeoutMs) {
   var controller = new AbortController();
   var timer = setTimeout(function () {
     controller.abort();
-  }, timeoutMs || 6500);
+  }, timeoutMs || 7000);
   try {
     var res = await fetch(url, { headers: HEADERS, signal: controller.signal });
     var text = await res.text();
@@ -134,13 +123,10 @@ module.exports = async function handler(req, res) {
     var sources = [];
     var kevMap = new Map();
 
-    // Hapus parameter 'after' pada Red Hat agar selalu mendapat 150 CVE terbaru
+    // Tanpa parameter query apa pun pada Red Hat agar 100% bebas spasi/typo
     var urls = {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
-      rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json', {
-        per_page: '150',
-        isCompressed: 'false'
-      }),
+      rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json'),
       msrc: makeUrl('api.msrc.' + 'microsoft.com', '/cvrf/v3.0/updates'),
       oracleRss: makeUrl('www.' + 'oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
       pg: makeUrl('www.' + 'postgresql.org', '/support/security/')
@@ -148,11 +134,11 @@ module.exports = async function handler(req, res) {
 
     var t0 = Date.now();
     var results = await Promise.allSettled([
-      fetchJson(urls.kev, 5500),
-      fetchJson(urls.rh, 6000),
-      fetchJson(urls.msrc, 5500),
-      fetchText(urls.oracleRss, 5500),
-      fetchText(urls.pg, 5500)
+      fetchJson(urls.kev, 6000),
+      fetchJson(urls.rh, 6500),
+      fetchJson(urls.msrc, 6000),
+      fetchText(urls.oracleRss, 6000),
+      fetchText(urls.pg, 6000)
     ]);
 
     var kevRes = results.at(0);
@@ -187,9 +173,10 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // 2. Red Hat (RHEL + OpenJDK)
+    // 2. Red Hat (RHEL + OpenJDK) — ambil 150 item teratas
     if (rhRes && rhRes.status === 'fulfilled') {
-      var list = Array.isArray(rhRes.value) ? rhRes.value : [];
+      var fullList = Array.isArray(rhRes.value) ? rhRes.value : [];
+      var list = fullList.slice(0, 150);
       for (var r = 0; r < list.length; r++) {
         var d = list.at(r);
         if (!d || !d.CVE) continue;
@@ -252,7 +239,7 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // 3. Microsoft MSRC (Ambil CVE Windows Server dari dokumen CVRF terbaru)
+    // 3. Microsoft MSRC (Windows Server)
     if (msrcRes && msrcRes.status === 'fulfilled') {
       var msCount = 0;
       var updates = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
@@ -263,12 +250,12 @@ module.exports = async function handler(req, res) {
         })
         .at(0);
 
-if (latest && latest.CvrfUrl) {
-try {
-var doc = await fetchJson(latest.CvrfUrl, 7500);
-var pidMap = new Map();
-var fullProducts = (doc.ProductTree && Array.isArray(doc.ProductTree.FullProductName)) ? doc.ProductTree.FullProductName : [];
-for (var fpIdx = 0; fpIdx < fullProducts.length; fpIdx++) {
+      if (latest && latest.CvrfUrl) {
+        try {
+          var doc = await fetchJson(latest.CvrfUrl, 8000);
+          var pidMap = new Map();
+          var fullProducts = (doc.ProductTree && Array.isArray(doc.ProductTree.FullProductName)) ? doc.ProductTree.FullProductName : [];
+          for (var fpIdx = 0; fpIdx < fullProducts.length; fpIdx++) {
 var fp = fullProducts.at(fpIdx);
 var val = String(fp.Value || '');
 if (val.indexOf('Windows Server 2016') !== -1) pidMap.set(fp.ProductID, 'Win Server 2016');
@@ -332,7 +319,7 @@ Description: (vObj.Title && vObj.Title.Value) ? vObj.Title.Value : mCve
 msCount++;
 }
 } catch (msErr) {
-// Lewati jika CVRF melebihi batas timeout
+// Abaikan jika CVRF timeout
 }
 }
 sources.push({
@@ -348,7 +335,7 @@ RecordCount: msCount > 0 ? msCount : updates.length,
 Message: msCount > 0 ? ('Synced ' + msCount + ' Windows Server CVEs') : ('Connected (' + updates.length + ' releases)')
 });
 }
-// 4. Oracle Security Alerts (CSAF RSS -> Product Tree + Vulnerabilities)
+// 4. Oracle Security Alerts (CSAF RSS -> bersihkan CDATA -> JSON)
 if (oracleRes && oracleRes.status === 'fulfilled') {
 var oraCount = 0;
 var rssText = String(oracleRes.value || '');
@@ -357,9 +344,11 @@ var linkParts = rssText.split('');
 for (var lp = 1; lp < linkParts.length; lp++) {
 var endLink = linkParts.at(lp).indexOf('');
 if (endLink !== -1) {
-var candidateUrl = linkParts.at(lp).slice(0, endLink).trim();
-if (candidateUrl.toLowerCase().indexOf('csaf.json') !== -1 && csafLinks.indexOf(candidateUrl) === -1) {
-csafLinks.push(candidateUrl);
+var rawUrl = linkParts.at(lp).slice(0, endLink)
+.split('').join('')
+.trim();
+if (rawUrl.toLowerCase().indexOf('csaf.json') !== -1 && csafLinks.indexOf(rawUrl) === -1) {
+csafLinks.push(rawUrl);
 }
 }
 }
@@ -432,7 +421,7 @@ RecordCount: oraCount,
 Message: 'Synced ' + oraCount + ' Oracle CSAF records'
 });
 }
-// 5. PostgreSQL Security Table (Pindai semua  yang mengandung CVE-)
+// 5. PostgreSQL Security Table
 if (pgRes && pgRes.status === 'fulfilled') {
 var pgCount = 0;
 var html = String(pgRes.value || '');
