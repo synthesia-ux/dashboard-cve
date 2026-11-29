@@ -1,917 +1,269 @@
-:root {
-  --bg-body: #090d16;
-  --bg-panel: #101726;
-  --bg-card: #151e31;
-  --bg-card-hover: #1b263e;
-  --bg-input: #0d1320;
-  --border: #23304a;
-  --border-active: #3b82f6;
-  --text-main: #f1f5f9;
-  --text-muted: #94a3b8;
-  --text-dim: #64748b;
-  --accent: #3b82f6;
-  --accent-glow: rgba(59, 130, 246, 0.25);
-
-  --sev-critical: #ef4444;
-  --sev-critical-bg: rgba(239, 68, 68, 0.14);
-  --sev-high: #f97316;
-  --sev-high-bg: rgba(249, 115, 22, 0.14);
-  --sev-medium: #eab308;
-  --sev-medium-bg: rgba(234, 179, 8, 0.14);
-  --sev-low: #38bdf8;
-  --sev-low-bg: rgba(56, 189, 248, 0.14);
-  --sev-unknown: #64748b;
-  --sev-unknown-bg: rgba(100, 116, 139, 0.14);
-  --ok: #10b981;
-  --ok-bg: rgba(16, 185, 129, 0.14);
-}
-
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
-  background: var(--bg-body);
-  color: var(--text-main);
-  line-height: 1.45;
-  min-height: 100vh;
-}
-
-a {
-  color: #60a5fa;
-  text-decoration: none;
-}
-
-a:hover {
-  text-decoration: underline;
-}
-
-.app-shell {
-  max-width: 1580px;
-  margin: 0 auto;
-  padding: 18px 24px 48px;
-}
-
-/* Top Bar */
-.topbar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  background: linear-gradient(135deg, #101829 0%, #141f35 100%);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px 20px;
-  margin-bottom: 18px;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.brand-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: rgba(59, 130, 246, 0.16);
-  border: 1px solid rgba(59, 130, 246, 0.4);
-  color: #60a5fa;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.brand-icon svg {
-  width: 22px;
-  height: 22px;
-}
-
-.brand h1 {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.subtitle {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.topbar-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.live-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.pulse-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ok);
-  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
-  animation: pulse 2s infinite;
-}
-
-.pulse-dot.disconnected {
-  background: var(--sev-critical);
-  animation: none;
-}
-
-@keyframes pulse {
-  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-  70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
-}
-
-.refresh-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.refresh-control select,
-select,
-input[type="text"] {
-  background: var(--bg-input);
-  color: var(--text-main);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 11px;
-  font-size: 13px;
-  outline: none;
-}
-
-.refresh-control select {
-  border: none;
-  padding: 2px 4px;
-  font-weight: 600;
-}
-
-select:focus,
-input[type="text"]:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-glow);
-}
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border-radius: 8px;
-  padding: 7px 13px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: all 0.15s ease;
-}
-
-.btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: var(--accent);
-  color: #fff;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: #2563eb;
-}
-
-.btn-ghost {
-  background: var(--bg-card);
-  color: var(--text-main);
-  border-color: var(--border);
-}
-
-.btn-ghost:hover:not(:disabled) {
-  background: var(--bg-card-hover);
-  border-color: #36496e;
-}
-
-.btn-sm {
-  padding: 5px 10px;
-  font-size: 12px;
-}
-
-.btn-xs {
-  padding: 3px 8px;
-  font-size: 11px;
-}
-
-.spin {
-  animation: spin 0.9s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* Sections */
-.section {
-  margin-bottom: 20px;
-}
-
-.section-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.section-header h2 {
-  font-size: 13px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-}
-
-.live-ticker {
-  font-size: 12px;
-  color: #38bdf8;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-/* Official Principal Sources — 7 kolom presisi sejajar 1 baris */
-.sources-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 10px;
-  align-items: stretch;
-}
-
-.source-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 106px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 11px 12px;
-}
-
-.source-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.source-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--text-main);
-}
-
-.status-pill {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.status-pill.ok {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-
-.status-pill.error {
-  background: var(--sev-critical-bg);
-  color: var(--sev-critical);
-}
-
-.status-pill.syncing {
-  background: var(--accent-glow);
-  color: #60a5fa;
-}
-
-.source-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
-
-.source-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 11px;
-  color: var(--text-dim);
-  margin-top: auto;
-}
-
-/* Product Stack Matrix — Simetris 2 baris kiri (4 kartu) & kanan (5 kartu) */
-.stack-columns {
-  display: grid;
-  grid-template-columns: 4fr 6fr;
-  gap: 14px;
-  align-items: stretch;
-}
-
-.stack-group {
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px;
-}
-
-.group-label {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-dim);
-  margin-bottom: 10px;
-}
-
-#osProductGrid.product-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  flex: 1;
-}
-
-#dbProductGrid.product-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  flex: 1;
-}
-
-.product-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-}
-
-.product-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 104px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 11px 12px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.product-card:hover {
-  background: var(--bg-card-hover);
-  border-color: #3a4f78;
-  transform: translateY(-1px);
-}
-
-.product-card.active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-glow);
-  background: #17233b;
-}
-
-.product-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.product-title {
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.product-vendor {
-  font-size: 11px;
-  color: var(--text-dim);
-  margin-top: 2px;
-}
-
-.product-count {
-  background: rgba(59, 130, 246, 0.16);
-  color: #60a5fa;
-  font-weight: 700;
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.version-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: auto;
-}
-
-.ver-chip {
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.ver-chip:hover {
-  border-color: var(--accent);
-  color: var(--text-main);
-}
-
-.ver-chip.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-/* KPI Strip */
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(150px, 1fr)) 2.1fr;
-  gap: 12px;
-  margin-bottom: 16px;
-  align-items: stretch;
-}
-
-.kpi-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 13px 16px;
-}
-
-.kpi-label {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-bottom: 4px;
-}
-
-.kpi-value {
-  font-size: 26px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.kpi-sub {
-  font-size: 11px;
-  color: var(--text-dim);
-  margin-top: 2px;
-}
-
-.kpi-critical .kpi-value { color: var(--sev-critical); }
-.kpi-high .kpi-value { color: var(--sev-high); }
-.kpi-kev .kpi-value { color: #f43f5e; }
-
-.dist-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-bottom: 10px;
-}
-
-.dist-bar {
-  display: flex;
-  height: 12px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--bg-input);
-  margin-bottom: 10px;
-}
-
-.dist-seg {
-  height: 100%;
-  transition: width 0.3s ease;
-}
-
-.dist-seg.critical { background: var(--sev-critical); }
-.dist-seg.high { background: var(--sev-high); }
-.dist-seg.medium { background: var(--sev-medium); }
-.dist-seg.low { background: var(--sev-low); }
-.dist-seg.unknown { background: var(--sev-unknown); }
-
-.dist-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 11px;
-color: var(--text-muted);
-}
-.legend-item {
-display: inline-flex;
-align-items: center;
-gap: 5px;
-}
-.legend-dot {
-width: 8px;
-height: 8px;
-border-radius: 50%;
-}
-/* Filter Bar */
-.filter-bar {
-display: flex;
-flex-wrap: wrap;
-justify-content: space-between;
-align-items: center;
-gap: 10px;
-background: var(--bg-panel);
-border: 1px solid var(--border);
-border-radius: 10px;
-padding: 12px 14px;
-margin-bottom: 12px;
-}
-.search-box {
-position: relative;
-flex: 1 1 280px;
-}
-.search-box svg {
-position: absolute;
-left: 11px;
-top: 50%;
-transform: translateY(-50%);
-width: 15px;
-height: 15px;
-color: var(--text-dim);
-}
-.search-box input {
-width: 100%;
-padding-left: 34px;
-}
-.filter-controls {
-display: flex;
-flex-wrap: wrap;
-align-items: center;
-gap: 8px;
-}
-.checkbox-pill {
-display: inline-flex;
-align-items: center;
-gap: 6px;
-background: var(--bg-input);
-border: 1px solid var(--border);
-border-radius: 8px;
-padding: 6px 11px;
-font-size: 12px;
-cursor: pointer;
-user-select: none;
-}
-.active-filters {
-display: flex;
-flex-wrap: wrap;
-gap: 6px;
-margin-bottom: 10px;
-}
-.filter-tag {
-display: inline-flex;
-align-items: center;
-gap: 6px;
-background: rgba(59, 130, 246, 0.16);
-border: 1px solid rgba(59, 130, 246, 0.4);
-color: #93c5fd;
-border-radius: 999px;
-padding: 3px 10px;
-font-size: 11px;
-}
-.filter-tag button {
-background: none;
-border: none;
-color: inherit;
-cursor: pointer;
-font-weight: 700;
-}
-/* Table */
-.table-wrap {
-background: var(--bg-panel);
-border: 1px solid var(--border);
-border-radius: 12px;
-overflow-x: auto;
-}
-.cve-table {
-width: 100%;
-border-collapse: collapse;
-font-size: 13px;
-}
-.cve-table th {
-text-align: left;
-padding: 12px 14px;
-background: #131c2e;
-color: var(--text-muted);
-font-size: 11px;
-font-weight: 700;
-text-transform: uppercase;
-letter-spacing: 0.05em;
-border-bottom: 1px solid var(--border);
-white-space: nowrap;
-}
-.cve-table td {
-padding: 11px 14px;
-border-bottom: 1px solid rgba(35, 48, 74, 0.65);
-vertical-align: top;
-}
-.cve-table tbody tr {
-cursor: pointer;
-transition: background 0.12s ease;
-}
-.cve-table tbody tr:hover {
-background: rgba(59, 130, 246, 0.07);
-}
-.cve-id-cell {
-font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-font-weight: 700;
-white-space: nowrap;
-}
-.kev-tag {
-display: inline-block;
-margin-left: 6px;
-background: rgba(244, 63, 94, 0.18);
-border: 1px solid rgba(244, 63, 94, 0.5);
-color: #fda4af;
-font-size: 10px;
-font-weight: 800;
-padding: 1px 6px;
-border-radius: 5px;
-font-family: sans-serif;
-}
-.sev-badge {
-display: inline-flex;
-align-items: center;
-gap: 5px;
-padding: 3px 8px;
-border-radius: 6px;
-font-size: 11px;
-font-weight: 700;
-white-space: nowrap;
-}
-.sev-badge.critical { background: var(--sev-critical-bg); color: var(--sev-critical); }
-.sev-badge.high { background: var(--sev-high-bg); color: var(--sev-high); }
-.sev-badge.medium { background: var(--sev-medium-bg); color: var(--sev-medium); }
-.sev-badge.low { background: var(--sev-low-bg); color: var(--sev-low); }
-.sev-badge.unknown { background: var(--sev-unknown-bg); color: var(--sev-unknown); }
-.ver-mini {
-display: inline-block;
-font-size: 10px;
-padding: 1px 5px;
-margin: 2px 3px 0 0;
-border-radius: 4px;
-background: var(--bg-input);
-border: 1px solid var(--border);
-color: var(--text-muted);
-}
-.empty-state {
-text-align: center;
-padding: 36px 16px;
-color: var(--text-muted);
-}
-.pagination-bar {
-display: flex;
-justify-content: space-between;
-align-items: center;
-margin-top: 12px;
-font-size: 12px;
-color: var(--text-muted);
-}
-.pagination-buttons {
-display: flex;
-gap: 8px;
-}
-/* Modal / Drawer */
-.drawer-backdrop {
-position: fixed;
-inset: 0;
-background: rgba(3, 7, 18, 0.72);
-backdrop-filter: blur(2px);
-z-index: 40;
-}
-.detail-drawer {
-position: fixed;
-top: 0;
-right: 0;
-width: min(620px, 95vw);
-height: 100vh;
-background: var(--bg-panel);
-border-left: 1px solid var(--border);
-z-index: 50;
-display: flex;
-flex-direction: column;
-box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
-}
-.hidden,
-.drawer-backdrop.hidden,
-.detail-drawer.hidden {
-display: none !important;
-}
-.drawer-header {
-display: flex;
-justify-content: space-between;
-align-items: flex-start;
-gap: 12px;
-padding: 18px 20px;
-border-bottom: 1px solid var(--border);
-}
-.drawer-badges {
-display: flex;
-flex-wrap: wrap;
-gap: 6px;
-margin-bottom: 6px;
-}
-.drawer-header h3 {
-font-size: 16px;
-font-weight: 700;
-}
-.drawer-body {
-padding: 18px 20px;
-overflow-y: auto;
-display: flex;
-flex-direction: column;
-gap: 14px;
-}
-.detail-grid {
-display: grid;
-grid-template-columns: repeat(2, 1fr);
-gap: 10px;
-}
-.detail-box {
-background: var(--bg-card);
-border: 1px solid var(--border);
-border-radius: 8px;
-padding: 10px 12px;
-}
-.detail-box-label {
-font-size: 11px;
-color: var(--text-dim);
-margin-bottom: 3px;
-}
-.detail-box-val {
-font-size: 13px;
-font-weight: 600;
-word-break: break-word;
-}
-.detail-section-title {
-font-size: 12px;
-font-weight: 700;
-text-transform: uppercase;
-letter-spacing: 0.05em;
-color: var(--text-muted);
-margin-bottom: 6px;
-}
-.detail-desc {
-font-size: 13px;
-color: #cbd5e1;
-background: var(--bg-card);
-border: 1px solid var(--border);
-border-radius: 8px;
-padding: 12px;
-}
-.ref-list {
-list-style: none;
-display: flex;
-flex-direction: column;
-gap: 6px;
-font-size: 12px;
-}
-.ref-list li {
-word-break: break-all;
-}
-/* Responsive Breakpoints */
-@media (max-width: 1320px) {
-.sources-grid {
-grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.stack-columns {
-grid-template-columns: 1fr;
-}
-#dbProductGrid.product-grid {
-grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-}
-@media (max-width: 1100px) {
-.kpi-strip {
-grid-template-columns: repeat(2, 1fr);
-}
-.kpi-dist {
-grid-column: span 2;
-}
-}
-@media (max-width: 720px) {
-.sources-grid {
-grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-#osProductGrid.product-grid,
-#dbProductGrid.product-grid {
-grid-template-columns: 1fr;
-}
-}
-<style>
-  #drawerBackdrop.hidden,
-  #detailDrawer.hidden {
-    display: none !important;
-  }
-  .kpi-strip {
-    display: grid !important;
-    grid-template-columns: repeat(4, minmax(150px, 1fr)) 2.1fr !important;
-    gap: 12px !important;
-    margin-bottom: 16px !important;
-    align-items: stretch !important;
-  }
-  .kpi-card {
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: space-between !important;
-    background: #101726 !important;
-    border: 1px solid #23304a !important;
-    border-radius: 10px !important;
-    padding: 13px 16px !important;
-  }
-  .filter-bar {
-    display: flex !important;
-    flex-wrap: wrap !important;
-    justify-content: space-between !important;
-    align-items: center !important;
-    gap: 10px !important;
-    background: #101726 !important;
-    border: 1px solid #23304a !important;
-    border-radius: 10px !important;
-    padding: 12px 14px !important;
-    margin-bottom: 12px !important;
-  }
-  .filter-controls {
-    display: flex !important;
-    flex-wrap: wrap !important;
-    align-items: center !important;
-    gap: 8px !important;
-  }
-  .table-wrap {
-    background: #101726 !important;
-    border: 1px solid #23304a !important;
-    border-radius: 12px !important;
-    overflow-x: auto !important;
-  }
-  .cve-table {
-    width: 100% !important;
-    border-collapse: collapse !important;
-    font-size: 13px !important;
-  }
-  .cve-table th,
-  .cve-table td {
-    padding: 11px 14px !important;
-    border-bottom: 1px solid rgba(35, 48, 74, 0.65) !important;
-    text-align: left !important;
-    vertical-align: top !important;
-  }
-</style>
-</body>
-</html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Principal CVE Monitor</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    #drawerBackdrop.hidden,
+    #detailDrawer.hidden {
+      display: none !important;
+    }
+    .sources-grid {
+      display: grid !important;
+      grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+      align-items: stretch !important;
+    }
+    .stack-columns {
+      display: grid !important;
+      grid-template-columns: 4fr 6fr !important;
+      gap: 14px !important;
+      align-items: stretch !important;
+    }
+    #osProductGrid.product-grid {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+    }
+    #dbProductGrid.product-grid {
+      display: grid !important;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+    }
+    .kpi-strip {
+      display: grid !important;
+      grid-template-columns: repeat(4, minmax(150px, 1fr)) 2.1fr !important;
+      gap: 12px !important;
+      margin-bottom: 16px !important;
+      align-items: stretch !important;
+    }
+    .kpi-card {
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: space-between !important;
+      background: #101726 !important;
+      border: 1px solid #23304a !important;
+      border-radius: 10px !important;
+      padding: 13px 16px !important;
+    }
+    .filter-bar {
+      display: flex !important;
+      flex-wrap: wrap !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      gap: 10px !important;
+      background: #101726 !important;
+      border: 1px solid #23304a !important;
+      border-radius: 10px !important;
+      padding: 12px 14px !important;
+      margin-bottom: 12px !important;
+    }
+    .filter-controls {
+      display: flex !important;
+      flex-wrap: wrap !important;
+      align-items: center !important;
+      gap: 8px !important;
+    }
+    .table-wrap {
+      background: #101726 !important;
+      border: 1px solid #23304a !important;
+      border-radius: 12px !important;
+      overflow-x: auto !important;
+    }
+    .cve-table {
+      width: 100% !important;
+      border-collapse: collapse !important;
+      font-size: 13px !important;
+    }
+    .cve-table th,
+    .cve-table td {
+      padding: 11px 14px !important;
+      border-bottom: 1px solid rgba(35, 48, 74, 0.65) !important;
+      text-align: left !important;
+      vertical-align: top !important;
+    }
+    @media (max-width: 1320px) {
+      .sources-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+      .stack-columns { grid-template-columns: 1fr !important; }
+    }
+    @media (max-width: 1100px) {
+      .kpi-strip { grid-template-columns: repeat(2, 1fr) !important; }
+      .kpi-dist { grid-column: span 2 !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Dashboard Monitoring</h1>
+          <p class="subtitle">Real-time vulnerability intelligence directly from official vendor websites</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="live-badge" id="sseStatus" title="Live Server-Sent Events Stream">
+          <span class="pulse-dot" id="sseDot"></span>
+          <span id="sseLabel">Live Sync Active</span>
+        </div>
+
+        <label class="refresh-control" for="refreshInterval">
+          <span>Auto-Sync:</span>
+          <select id="refreshInterval">
+            <option value="60">1 min</option>
+            <option value="300" selected>5 min</option>
+            <option value="900">15 min</option>
+            <option value="0">Manual</option>
+          </select>
+        </label>
+
+        <button class="btn btn-primary" id="btnSyncAll" title="Fetch latest advisories from all official sources now">
+          <svg id="syncIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="23 4 23 10 17 10"/>
+            <polyline points="1 20 1 14 7 14"/>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+          <span>Sync All Feeds</span>
+        </button>
+
+        <button class="btn btn-ghost" id="btnExportCsv">Export CSV</button>
+        <button class="btn btn-ghost" id="btnExportJson">Export JSON</button>
+      </div>
+    </header>
+
+    <!-- Official Vendor Source Status Bar -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Official Principal Sources</h2>
+        <span class="live-ticker" id="liveTicker">Waiting for feed events...</span>
+      </div>
+      <div class="sources-grid" id="sourcesGrid"></div>
+    </section>
+
+    <!-- Product Stack Matrix -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Monitored Infrastructure &amp; Software Stack</h2>
+        <button class="btn btn-ghost btn-sm" id="btnShowAllProducts">Show All Products</button>
+      </div>
+
+      <div class="stack-columns">
+        <div class="stack-group">
+          <div class="group-label">Operating Systems</div>
+          <div class="product-grid" id="osProductGrid"></div>
+        </div>
+        <div class="stack-group">
+          <div class="group-label">Databases, Middleware &amp; Runtime</div>
+          <div class="product-grid" id="dbProductGrid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Summary & Severity Bar -->
+    <section class="kpi-strip">
+      <div class="kpi-card">
+        <div class="kpi-label">Matching CVEs</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+        <div class="kpi-sub" id="kpiTotalSub">Across all 9 monitored targets</div>
+      </div>
+      <div class="kpi-card kpi-critical">
+        <div class="kpi-label">Critical</div>
+        <div class="kpi-value" id="kpiCritical">0</div>
+        <div class="kpi-sub">CVSS 9.0–10.0 / Vendor Critical</div>
+      </div>
+      <div class="kpi-card kpi-high">
+        <div class="kpi-label">High / Important</div>
+        <div class="kpi-value" id="kpiHigh">0</div>
+        <div class="kpi-sub">CVSS 7.0–8.9 / Vendor Important</div>
+      </div>
+      <div class="kpi-card kpi-kev">
+        <div class="kpi-label">Actively Exploited</div>
+        <div class="kpi-value" id="kpiKev">0</div>
+        <div class="kpi-sub">CISA KEV or Vendor Exploited</div>
+      </div>
+      <div class="kpi-card kpi-dist">
+        <div class="dist-header">
+          <span>Severity Distribution (Filtered View)</span>
+          <span id="lastUpdatedLabel">Never synced</span>
+        </div>
+        <div class="dist-bar" id="distBar">
+          <div class="dist-seg critical" id="segCritical" style="width:0%"></div>
+          <div class="dist-seg high" id="segHigh" style="width:0%"></div>
+          <div class="dist-seg medium" id="segMedium" style="width:0%"></div>
+          <div class="dist-seg low" id="segLow" style="width:0%"></div>
+          <div class="dist-seg unknown" id="segUnknown" style="width:0%"></div>
+        </div>
+        <div class="dist-legend" id="distLegend"></div>
+      </div>
+    </section>
+
+    <!-- Filter & Search Controls -->
+    <section class="filter-bar">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input type="text" id="searchInput" placeholder="Search CVE ID (e.g. CVE-2026-), KB, ELSA, package, component, or description..." />
+      </div>
+
+      <div class="filter-controls">
+        <select id="filterCategory" aria-label="Filter by category">
+          <option value="all">All Categories</option>
+          <option value="OS">Operating Systems</option>
+          <option value="Database">Databases</option>
+          <option value="Middleware">Middleware</option>
+          <option value="Runtime">Runtime (Java/JDK)</option>
+        </select>
+
+        <select id="filterSeverity" aria-label="Filter by severity">
+          <option value="all">All Severities</option>
+          <option value="Critical">Critical</option>
+          <option value="High">High / Important</option>
+          <option value="Medium">Medium / Moderate</option>
+          <option value="Low">Low</option>
+          <option value="Unknown">Unknown</option>
+        </select>
+
+        <select id="sortBy" aria-label="Sort results">
+          <option value="published_desc">Sort: Newest Published</option>
+          <option value="cvss_desc">Sort: Highest CVSS</option>
+          <option value="severity_desc">Sort: Highest Severity</option>
+          <option value="cve_desc">Sort: CVE ID</option>
+        </select>
+
+        <label class="checkbox-pill">
+          <input type="checkbox" id="filterKev" />
+          <span>Exploited / KEV Only</span>
+        </label>
+
+        <button class="btn btn-ghost btn-sm" id="btnResetFilters">Clear Filters</button>
+      </div>
+    </section>
+
+    <div class="active-filters" id="activeFilters"></div>
+
+    <!-- CVE Data Table -->
+    <section class="table-wrap">
+      <table class="cve-table">
+        <thead>
+          <tr>
+            <th>CVE ID</th>
+            <th>Severity / CVSS</th>
+            <th>Product &amp; Versions</th>
+            <th>Component / Package</th>
+            <th>Advisory / Fix</th>
+            <th>Published</th>
+            <th>Summary</th>
+          </tr>
+        </thead>
+        <tbody id="cveTableBody">
