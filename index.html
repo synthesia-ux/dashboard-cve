@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Principal CVE Monitor — Real-Time Vendor Security Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Principal CVE Monitor</h1>
+          <p class="subtitle">Real-time vulnerability intelligence directly from official vendor websites</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="sse-pill" id="sseStatus" title="Real-time Server-Sent Events connection">
+          <span class="pulse-dot"></span>
+          <span id="sseLabel">Connecting live stream...</span>
+        </div>
+
+        <label class="interval-control" title="Background auto-refresh cadence">
+          <span>Auto-Sync</span>
+          <select id="refreshInterval">
+            <option value="60">1 min</option>
+            <option value="300" selected>5 min</option>
+            <option value="900">15 min</option>
+            <option value="0">Manual</option>
+          </select>
+        </label>
+
+        <button class="btn btn-primary" id="btnSyncAll">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M23 4v6h-6M1 20v-6h6"/>
+            <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
+          </svg>
+          Sync All Feeds
+        </button>
+
+        <button class="btn btn-ghost" id="btnExportCsv" title="Export filtered CVEs as CSV">Export CSV</button>
+        <button class="btn btn-ghost" id="btnExportJson" title="Export filtered CVEs as JSON">Export JSON</button>
+      </div>
+    </header>
+
+    <!-- Official Principal Source Health Strip -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Official Principal Sources</h2>
+        <span class="live-ticker" id="liveTicker">Waiting for feed events...</span>
+      </div>
+      <div class="sources-grid" id="sourcesGrid"></div>
+    </section>
+
+    <!-- Monitored Stack Matrix -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Monitored Infrastructure &amp; Software Stack</h2>
+        <button class="link-btn" id="btnResetProduct">Show All Products</button>
+      </div>
+
+      <div class="stack-groups">
+        <div class="stack-group">
+          <div class="group-label">Operating Systems</div>
+          <div class="product-grid" id="osGrid"></div>
+        </div>
+        <div class="stack-group">
+          <div class="group-label">Databases, Middleware &amp; Runtime</div>
+          <div class="product-grid" id="appGrid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI & Breakdown Row -->
+    <section class="kpi-analytics-row">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Matching CVEs</span>
+          <span class="kpi-value" id="kpiTotal">0</span>
+          <span class="kpi-sub" id="kpiScope">Across all 8 targets</span>
+        </div>
+        <div class="kpi-card kpi-critical">
+          <span class="kpi-label">Critical</span>
+          <span class="kpi-value" id="kpiCritical">0</span>
+          <span class="kpi-sub">CVSS 9.0–10.0 / Vendor Critical</span>
+        </div>
+        <div class="kpi-card kpi-high">
+          <span class="kpi-label">High / Important</span>
+          <span class="kpi-value" id="kpiHigh">0</span>
+          <span class="kpi-sub">CVSS 7.0–8.9 / Vendor Important</span>
+        </div>
+        <div class="kpi-card kpi-kev">
+          <span class="kpi-label">Actively Exploited</span>
+          <span class="kpi-value" id="kpiKev">0</span>
+          <span class="kpi-sub">CISA KEV or Vendor Exploited</span>
+        </div>
+      </div>
+
+      <div class="analytics-card">
+        <div class="analytics-header">
+          <span>Severity Distribution (Filtered View)</span>
+          <span id="lastUpdatedLabel" class="muted"></span>
+        </div>
+        <div class="severity-bar" id="severityBar"></div>
+        <div class="severity-legend" id="severityLegend"></div>
+      </div>
+    </section>
+
+    <!-- Filter & Search Toolbar -->
+    <section class="toolbar">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+        </svg>
+        <input type="text" id="searchInput" placeholder="Search CVE ID (e.g. CVE-2026-), KB, ELSA, package, component, or description..." />
+      </div>
+
+      <div class="filter-controls">
+        <select id="filterCategory">
+          <option value="all">All Categories</option>
+          <option value="OS">Operating Systems</option>
+          <option value="Database">Databases</option>
+          <option value="Middleware">Middleware</option>
+          <option value="Runtime">Runtime (Java/JDK)</option>
+        </select>
+
+        <select id="filterSeverity">
+          <option value="all">All Severities</option>
+          <option value="Critical">Critical</option>
+          <option value="High">High / Important</option>
+          <option value="Medium">Medium / Moderate</option>
+          <option value="Low">Low</option>
+        </select>
+
+        <select id="sortSelect">
+          <option value="date">Sort: Newest Published</option>
+          <option value="cvss">Sort: Highest CVSS</option>
+          <option value="severity">Sort: Severity Rank</option>
+        </select>
+
+        <label class="toggle-kev">
+          <input type="checkbox" id="filterKev" />
+          <span>Exploited / KEV Only</span>
+        </label>
+
+        <button class="btn btn-ghost" id="btnClearFilters">Clear Filters</button>
+      </div>
+    </section>
+
+    <!-- Active Filter Chips -->
+    <div class="active-filters" id="activeFilters"></div>
+
+    <!-- CVE Table -->
+    <section class="table-card">
+      <div class="table-wrap">
+        <table class="cve-table">
+          <thead>
+            <tr>
+              <th>CVE ID</th>
+              <th>Severity / CVSS</th>
+              <th>Product &amp; Versions</th>
+              <th>Component / Package</th>
+              <th>Advisory / Fix</th>
+              <th>Published</th>
+              <th>Summary</th>
+            </tr>
+          </thead>
+          <tbody id="cveTableBody">
+            <tr><td colspan="7" class="empty-state">Loading official vendor CVE feeds...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-footer">
+        <div id="paginationInfo" class="muted">Showing 0 results</div>
+        <div class="pagination-btns">
+          <button class="btn btn-ghost" id="btnPrevPage" disabled>Previous</button>
+          <button class="btn btn-ghost" id="btnNextPage" disabled>Next</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Slide-over Detail Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="detail-drawer" id="detailDrawer" aria-hidden="true">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-badges" id="drawerBadges"></div>
+        <h2 id="drawerCveId">CVE-XXXX-XXXX</h2>
+      </div>
+      <button class="close-btn" id="btnCloseDrawer" aria-label="Close details">&times;</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </aside>
+
+  <script src="/app.js"></script>
+</body>
+</html>
