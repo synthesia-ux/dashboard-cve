@@ -107,6 +107,24 @@ function classifyOracleProduct(text) {
   return null;
 }
 
+function collectCsafProductNames(node, map) {
+  if (!node || typeof node !== 'object') return;
+  if (node.product && node.product.product_id && node.product.name) {
+    map.set(node.product.product_id, node.product.name);
+  }
+  if (Array.isArray(node.branches)) {
+    for (var i = 0; i < node.branches.length; i++) {
+      collectCsafProductNames(node.branches.at(i), map);
+    }
+  }
+  if (Array.isArray(node.full_product_names)) {
+    for (var j = 0; j < node.full_product_names.length; j++) {
+      var fp = node.full_product_names.at(j);
+      if (fp && fp.product_id && fp.name) map.set(fp.product_id, fp.name);
+    }
+  }
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=60');
@@ -116,12 +134,11 @@ module.exports = async function handler(req, res) {
     var sources = [];
     var kevMap = new Map();
 
-    var afterDate = new Date(Date.now() - 60 * 86400 * 1000).toISOString().slice(0, 10);
+    // Hapus parameter 'after' pada Red Hat agar selalu mendapat 150 CVE terbaru
     var urls = {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
       rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json', {
-        after: afterDate,
-        per_page: '100',
+        per_page: '150',
         isCompressed: 'false'
       }),
       msrc: makeUrl('api.msrc.' + 'microsoft.com', '/cvrf/v3.0/updates'),
@@ -235,8 +252,9 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // 3. Microsoft MSRC
+    // 3. Microsoft MSRC (Ambil CVE Windows Server dari dokumen CVRF terbaru)
     if (msrcRes && msrcRes.status === 'fulfilled') {
+      var msCount = 0;
       var updates = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
       var latest = updates
         .slice()
@@ -245,23 +263,94 @@ module.exports = async function handler(req, res) {
         })
         .at(0);
 
-      sources.push({
-        SourceId: 'msrc',
-        Name: 'Microsoft MSRC CVRF v3.0',
-        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-        FeedUrl: urls.msrc,
-        CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
-        Status: 'ok',
-        LastSyncUtc: new Date().toISOString(),
-        LatencyMs: Date.now() - t0,
-        RecordCount: updates.length,
-        Message: latest ? 'Connected (Latest: ' + latest.ID + ')' : 'Connected'
-      });
-    }
-
-    // 4. Oracle Security Alerts (CSAF RSS -> JSON tanpa regex)
-    if (oracleRes && oracleRes.status === 'fulfilled') {
-      var oraCount = 0;
+if (latest && latest.CvrfUrl) {
+try {
+var doc = await fetchJson(latest.CvrfUrl, 7500);
+var pidMap = new Map();
+var fullProducts = (doc.ProductTree && Array.isArray(doc.ProductTree.FullProductName)) ? doc.ProductTree.FullProductName : [];
+for (var fpIdx = 0; fpIdx < fullProducts.length; fpIdx++) {
+var fp = fullProducts.at(fpIdx);
+var val = String(fp.Value || '');
+if (val.indexOf('Windows Server 2016') !== -1) pidMap.set(fp.ProductID, 'Win Server 2016');
+else if (val.indexOf('Windows Server 2019') !== -1) pidMap.set(fp.ProductID, 'Win Server 2019');
+else if (val.indexOf('Windows Server 2022') !== -1) pidMap.set(fp.ProductID, 'Win Server 2022');
+else if (val.indexOf('Windows Server 2025') !== -1) pidMap.set(fp.ProductID, 'Win Server 2025');
+}
+var msVulns = Array.isArray(doc.Vulnerability) ? doc.Vulnerability : [];
+for (var mv = 0; mv < msVulns.length; mv++) {
+var vObj = msVulns.at(mv);
+var mCve = vObj.CVE;
+if (!mCve) continue;
+var versSet = new Set();
+var pStatuses = Array.isArray(vObj.ProductStatuses) ? vObj.ProductStatuses : [];
+for (var psIdx = 0; psIdx < pStatuses.length; psIdx++) {
+var ps = pStatuses.at(psIdx);
+if (Number(ps.Type) !== 3) continue;
+var pids = Array.isArray(ps.ProductID) ? ps.ProductID : [];
+for (var pIdx = 0; pIdx < pids.length; pIdx++) {
+if (pidMap.has(pids.at(pIdx))) versSet.add(pidMap.get(pids.at(pIdx)));
+}
+}
+if (versSet.size === 0) continue;
+var scoreSets = Array.isArray(vObj.CVSSScoreSets) ? vObj.CVSSScoreSets : [];
+var firstScore = scoreSets.at(0);
+var mScore = firstScore && firstScore.BaseScore != null ? Number(firstScore.BaseScore) : null;
+var threats = Array.isArray(vObj.Threats) ? vObj.Threats : [];
+var exploited = threats.some(function (t) {
+return Number(t.Type) === 1 && String(t.Description && t.Description.Value || '').indexOf('Exploited:Yes') !== -1;
+});
+var sevObj = threats.find(function (t) { return Number(t.Type) === 3; });
+var rawSev = sevObj && sevObj.Description ? sevObj.Description.Value : '';
+var mKev = kevMap.get(mCve);
+var mPub = String(latest.InitialReleaseDate || '').slice(0, 10);
+items.push({
+Id: mCve + '|windows-server',
+CveId: mCve,
+ProductKey: 'windows-server',
+ProductName: 'Windows Server',
+Category: 'OS',
+Severity: rawSev || normalizeSeverity('', mScore),
+NormalizedSeverity: normalizeSeverity(rawSev, mScore),
+CvssScore: mScore,
+CvssVector: firstScore && firstScore.Vector ? firstScore.Vector : '',
+Versions: Array.from(versSet),
+ComponentOrPackage: 'Windows Server Core/OS',
+FixedVersion: latest.ID,
+Advisories: Array.of(latest.ID),
+PublishedDate: mPub,
+UpdatedDate: mPub,
+IsKev: Boolean(mKev),
+VendorExploited: exploited,
+KevDueDate: mKev ? mKev.dueDate : null,
+KevNotes: mKev ? mKev.notes : null,
+SourceId: 'msrc',
+SourceName: 'Microsoft MSRC CVRF API v3.0',
+SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + mCve),
+Title: (vObj.Title && vObj.Title.Value) ? vObj.Title.Value : mCve,
+Description: (vObj.Title && vObj.Title.Value) ? vObj.Title.Value : mCve
+});
+msCount++;
+}
+} catch (msErr) {
+// Lewati jika CVRF melebihi batas timeout
+}
+}
+sources.push({
+SourceId: 'msrc',
+Name: 'Microsoft MSRC CVRF v3.0',
+VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+FeedUrl: urls.msrc,
+CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
+Status: 'ok',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: msCount > 0 ? msCount : updates.length,
+Message: msCount > 0 ? ('Synced ' + msCount + ' Windows Server CVEs') : ('Connected (' + updates.length + ' releases)')
+});
+}
+// 4. Oracle Security Alerts (CSAF RSS -> Product Tree + Vulnerabilities)
+if (oracleRes && oracleRes.status === 'fulfilled') {
+var oraCount = 0;
 var rssText = String(oracleRes.value || '');
 var csafLinks = [];
 var linkParts = rssText.split('');
@@ -269,18 +358,20 @@ for (var lp = 1; lp < linkParts.length; lp++) {
 var endLink = linkParts.at(lp).indexOf('');
 if (endLink !== -1) {
 var candidateUrl = linkParts.at(lp).slice(0, endLink).trim();
-if (candidateUrl.indexOf('csaf.json') !== -1 && csafLinks.indexOf(candidateUrl) === -1) {
+if (candidateUrl.toLowerCase().indexOf('csaf.json') !== -1 && csafLinks.indexOf(candidateUrl) === -1) {
 csafLinks.push(candidateUrl);
 }
 }
 }
 var csafDocs = await Promise.allSettled(
-csafLinks.slice(0, 2).map(function (u) { return fetchJson(u, 6000); })
+csafLinks.slice(0, 3).map(function (u) { return fetchJson(u, 6000); })
 );
 for (var cd = 0; cd < csafDocs.length; cd++) {
 var dr = csafDocs.at(cd);
 if (dr.status !== 'fulfilled' || !dr.value) continue;
 var doc = dr.value;
+var csafProdMap = new Map();
+collectCsafProductNames(doc.product_tree, csafProdMap);
 var pubDate = String(doc.document && doc.document.tracking ? doc.document.tracking.initial_release_date : '').slice(0, 10);
 var oVulns = Array.isArray(doc.vulnerabilities) ? doc.vulnerabilities : [];
 for (var ov = 0; ov < oVulns.length; ov++) {
@@ -289,7 +380,10 @@ var oCve = vItem.cve;
 if (!oCve) continue;
 var title = vItem.title || '';
 var notesText = Array.isArray(vItem.notes) ? vItem.notes.map(function (n) { return n.text || ''; }).join(' ') : '';
-var prodInfo = classifyOracleProduct(title + ' ' + notesText);
+var affectedPids = (vItem.product_status && Array.isArray(vItem.product_status.known_affected)) ? vItem.product_status.known_affected : [];
+var prodNamesList = affectedPids.map(function (pid) { return csafProdMap.get(pid) || ''; }).filter(Boolean);
+var combinedText = title + ' ' + notesText + ' ' + prodNamesList.join(' ');
+var prodInfo = classifyOracleProduct(combinedText);
 if (!prodInfo) continue;
 var scores = Array.isArray(vItem.scores) ? vItem.scores : [];
 var firstS = scores.at(0);
@@ -302,12 +396,12 @@ CveId: oCve,
 ProductKey: prodInfo.key,
 ProductName: prodInfo.name,
 Category: prodInfo.cat,
-Versions: Array.of(prodInfo.name),
+Versions: prodNamesList.length > 0 ? prodNamesList.slice(0, 3) : Array.of(prodInfo.name),
 Severity: normalizeSeverity('', oScore),
 NormalizedSeverity: normalizeSeverity('', oScore),
 CvssScore: oScore,
 CvssVector: cvssObj && cvssObj.vectorString ? cvssObj.vectorString : '',
-ComponentOrPackage: prodInfo.name,
+ComponentOrPackage: prodNamesList.at(0) || prodInfo.name,
 FixedVersion: 'Oracle CPU Advisory',
 Advisories: Array.of(oCve),
 PublishedDate: pubDate || '2026-10-20',
@@ -338,17 +432,14 @@ RecordCount: oraCount,
 Message: 'Synced ' + oraCount + ' Oracle CSAF records'
 });
 }
-// 5. PostgreSQL Security Table (tanpa regex)
+// 5. PostgreSQL Security Table (Pindai semua  yang mengandung CVE-)
 if (pgRes && pgRes.status === 'fulfilled') {
 var pgCount = 0;
 var html = String(pgRes.value || '');
-var tbStart = html.indexOf('');
-var tbEnd = html.indexOf('', tbStart);
-if (tbStart !== -1 && tbEnd !== -1) {
-var tbody = html.slice(tbStart, tbEnd);
-var trParts = tbody.split('');
+var trParts = html.split('<tr');
 for (var tr = 1; tr < trParts.length; tr++) {
 var rowHtml = trParts.at(tr);
+if (rowHtml.indexOf('CVE-') === -1) continue;
 var tdParts = rowHtml.split('<td');
 if (tdParts.length < 6) continue;
 var cells = [];
@@ -403,7 +494,6 @@ ComponentOrPackage: compClean,
 FixedVersion: colFixed ? 'Fixed in ' + colFixed : 'See announcement'
 });
 pgCount++;
-}
 }
 sources.push({
 SourceId: 'postgresql',
