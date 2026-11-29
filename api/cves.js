@@ -152,12 +152,11 @@ module.exports = async function handler(req, res) {
     var kevMap = new Map();
 
     var currentYear = new Date().getUTCFullYear();
-    var rhQuery = '?per' + '_page=100';
     var urls = {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
       rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json'),
       msrc: makeUrl('api.msrc.' + 'microsoft.com', '/sug/v2.0/en-US/vulnerability') + '?%24top=120',
-      msrcSql: makeUrl('api.msrc.' + 'microsoft.com', '/sug/v2.0/en-US/vulnerability') + '?%24search=%22SQL%20Server%22&%24top=80',
+      nvdSql: makeUrl('services.nvd.' + 'nist.gov', '/rest/json/cves/2.0') + '?keywordSearch=Microsoft%20SQL%20Server&resultsPerPage=40',
       oracleRss: makeUrl('www.' + 'oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
       oracleOval: makeUrl('linux.' + 'oracle.com', '/security/oval/com.oracle.elsa-' + currentYear + '.xml.bz2'),
       pg: makeUrl('www.' + 'postgresql.org', '/support/security/')
@@ -168,7 +167,7 @@ module.exports = async function handler(req, res) {
       fetchJson(urls.kev, 6000),
       fetchJson(urls.rh, 6500),
       fetchJson(urls.msrc, 6500),
-      fetchJson(urls.msrcSql, 6500),
+      fetchJson(urls.nvdSql, 6500),
       fetchText(urls.oracleRss, 6000),
       fetchBinary(urls.oracleOval, 8000),
       fetchText(urls.pg, 6000)
@@ -177,7 +176,7 @@ module.exports = async function handler(req, res) {
     var kevRes = results.at(0);
     var rhRes = results.at(1);
     var msrcRes = results.at(2);
-    var msrcSqlRes = results.at(3);
+    var sqlRes = results.at(3);
     var oracleRes = results.at(4);
     var olOvalRes = results.at(5);
     var pgRes = results.at(6);
@@ -223,7 +222,8 @@ module.exports = async function handler(req, res) {
 
     // 2. Red Hat Security Data API (RHEL + OpenJDK)
     if (rhRes && rhRes.status === 'fulfilled') {
-       var list = (Array.isArray(rhRes.value) ? rhRes.value : []).slice(0, 1000);
+      var fullRh = Array.isArray(rhRes.value) ? rhRes.value : [];
+      var list = fullRh.slice(0, 150);
       for (var r = 0; r < list.length; r++) {
         var d = list.at(r);
         if (!d || !d.CVE) continue;
@@ -257,12 +257,12 @@ module.exports = async function handler(req, res) {
           CvssVector: d.cvss3_scoring_vector || d.cvss_scoring_vector || '',
           Versions: versions,
           ComponentOrPackage: pkgSummary,
-          FixedVersion: advs.length > 0 ? advs.at(0) : 'See Red Hat advisory',
-          Advisories: advs,
-          PublishedDate: pub,
-          UpdatedDate: pub,
-          IsKev: Boolean(kev),
-          VendorExploited: false,
+FixedVersion: advs.length > 0 ? advs.at(0) : 'See Red Hat advisory',
+Advisories: advs,
+PublishedDate: pub,
+UpdatedDate: pub,
+IsKev: Boolean(kev),
+VendorExploited: false,
 KevDueDate: kev ? kev.dueDate : null,
 KevNotes: kev ? kev.notes : null,
 SourceId: 'redhat',
@@ -299,121 +299,152 @@ Message: String(rhRes && rhRes.reason ? rhRes.reason.message : 'Fetch error')
 });
 }
 // 3. Microsoft MSRC SUG v2.0 (Windows Server)
-    if (msrcRes && msrcRes.status === 'fulfilled') {
-      var msList = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
-      var msCount = 0;
-      for (var mIdx = 0; mIdx < msList.length; mIdx++) {
-        var mv = msList.at(mIdx);
-        var mCve = mv && mv.cveNumber;
-        if (!mCve) continue;
-
-        var titleLower = String(mv.cveTitle || '').toLowerCase();
-        var tagLower = String(mv.tag || '').toLowerCase();
-        var isSqlServer = titleLower.indexOf('sql server') !== -1 || tagLower.indexOf('sql server') !== -1;
-
-        var mScore = mv.baseScore != null ? Number(mv.baseScore) : null;
-        var mSev = mv.severity || normalizeSeverity('', mScore);
-        var mPub = String(mv.releaseDate || '').slice(0, 10);
-        var mKev = kevMap.get(mCve);
-
-        items.push({
-          Id: mCve + '|' + (isSqlServer ? 'sql-server' : 'windows-server'),
-          CveId: mCve,
-          ProductKey: isSqlServer ? 'sql-server' : 'windows-server',
-          ProductName: isSqlServer ? 'Microsoft SQL Server' : 'Windows Server',
-          Category: isSqlServer ? 'Database' : 'OS',
-          Severity: mSev,
-          NormalizedSeverity: normalizeSeverity(mSev, mScore),
-          CvssScore: mScore,
-          CvssVector: mv.vectorString || '',
-          Versions: isSqlServer ? ['SQL 2016', 'SQL 2017', 'SQL 2019', 'SQL 2022'] : ['2016', '2019', '2022', '2025'],
-          ComponentOrPackage: mv.tag || (isSqlServer ? 'SQL Server Engine' : 'Windows Server Core/OS'),
-          FixedVersion: mv.releaseNumber || 'MSRC Patch Tuesday',
-          Advisories: mv.releaseNumber ? Array.of(mv.releaseNumber) : [],
-          PublishedDate: mPub,
-          UpdatedDate: mPub,
-          IsKev: Boolean(mKev),
-          VendorExploited: Boolean(mv.exploited),
-          KevDueDate: mKev ? mKev.dueDate : null,
-          KevNotes: mKev ? mKev.notes : null,
-          SourceId: 'msrc',
-          SourceName: 'Microsoft MSRC SUG API v2.0',
-          SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + mCve),
-          Title: mv.cveTitle || mCve,
-          Description: mv.cveTitle || mCve
-        });
-        msCount++;
-      }
-
-      sources.push({
-        SourceId: 'msrc',
-        Name: 'Microsoft MSRC CVRF v3.0',
-        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-        FeedUrl: urls.msrc,
-        CoveredProducts: ['Windows Server 2016–2025', 'SQL Server 2016–2022'],
-        Status: 'ok',
-        LastSyncUtc: new Date().toISOString(),
-        LatencyMs: Date.now() - t0,
-        RecordCount: msCount,
-        Message: 'Synced ' + msCount + ' Microsoft records'
-      });
-    }
-    // 3B. Microsoft SQL Server (MSRC SUG v2.0)
-    if (msrcSqlRes && msrcSqlRes.status === 'fulfilled') {
-      var sqlList = Array.isArray(msrcSqlRes.value.value) ? msrcSqlRes.value.value : [];
-      var sqlCount = 0;
-      for (var sIdx = 0; sIdx < sqlList.length; sIdx++) {
-        var sv = sqlList.at(sIdx);
-        var sCve = sv && sv.cveNumber;
-        if (!sCve) continue;
-
-        var sScore = sv.baseScore != null ? Number(sv.baseScore) : null;
-        var sSev = sv.severity || normalizeSeverity('', sScore);
-        var sPub = String(sv.releaseDate || '').slice(0, 10);
-        var sKev = kevMap.get(sCve);
-
-        items.push({
-          Id: sCve + '|sql-server',
-          CveId: sCve,
-          ProductKey: 'sql-server',
-          ProductName: 'Microsoft SQL Server',
-          Category: 'Database',
-          Severity: sSev,
-          NormalizedSeverity: normalizeSeverity(sSev, sScore),
-          CvssScore: sScore,
-          CvssVector: sv.vectorString || '',
-          Versions: ['SQL 2016', 'SQL 2017', 'SQL 2019', 'SQL 2022'],
-          ComponentOrPackage: sv.tag || 'SQL Server Database Engine',
-          FixedVersion: sv.releaseNumber || 'MSRC Patch Tuesday',
-          Advisories: sv.releaseNumber ? Array.of(sv.releaseNumber) : [],
-          PublishedDate: sPub,
-          UpdatedDate: sPub,
-          IsKev: Boolean(sKev),
-          VendorExploited: Boolean(sv.exploited),
-          KevDueDate: sKev ? sKev.dueDate : null,
-          KevNotes: sKev ? sKev.notes : null,
-          SourceId: 'msrc-sql',
-          SourceName: 'Microsoft SQL Server (MSRC)',
-          SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + sCve),
-          Title: sv.cveTitle || sCve,
-          Description: sv.cveTitle || sCve
-        });
-        sqlCount++;
-      }
-
-      sources.push({
-        SourceId: 'msrc-sql',
-        Name: 'Microsoft SQL Server (MSRC)',
-        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-        FeedUrl: urls.msrcSql,
-        CoveredProducts: ['SQL Server 2016', '2017', '2019', '2022'],
-        Status: 'ok',
-        LastSyncUtc: new Date().toISOString(),
-        LatencyMs: Date.now() - t0,
-        RecordCount: sqlCount,
-        Message: 'Synced ' + sqlCount + ' SQL Server records'
-      });
-    }
+if (msrcRes && msrcRes.status === 'fulfilled') {
+var msList = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
+var msCount = 0;
+for (var mIdx = 0; mIdx < msList.length; mIdx++) {
+var mv = msList.at(mIdx);
+var mCve = mv && mv.cveNumber;
+if (!mCve) continue;
+var mScore = mv.baseScore != null ? Number(mv.baseScore) : null;
+var mSev = mv.severity || normalizeSeverity('', mScore);
+var mPub = String(mv.releaseDate || '').slice(0, 10);
+var mKev = kevMap.get(mCve);
+items.push({
+Id: mCve + '|windows-server',
+CveId: mCve,
+ProductKey: 'windows-server',
+ProductName: 'Windows Server',
+Category: 'OS',
+Severity: mSev,
+NormalizedSeverity: normalizeSeverity(mSev, mScore),
+CvssScore: mScore,
+CvssVector: mv.vectorString || '',
+Versions: ['2016', '2019', '2022', '2025'],
+ComponentOrPackage: mv.tag || 'Windows Server Core/OS',
+FixedVersion: mv.releaseNumber || 'MSRC Patch Tuesday',
+Advisories: mv.releaseNumber ? Array.of(mv.releaseNumber) : [],
+PublishedDate: mPub,
+UpdatedDate: mPub,
+IsKev: Boolean(mKev),
+VendorExploited: Boolean(mv.exploited),
+KevDueDate: mKev ? mKev.dueDate : null,
+KevNotes: mKev ? mKev.notes : null,
+SourceId: 'msrc',
+SourceName: 'Microsoft MSRC CVRF v3.0',
+SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + mCve),
+Title: mv.cveTitle || mCve,
+Description: mv.cveTitle || mCve
+});
+msCount++;
+}
+sources.push({
+SourceId: 'msrc',
+Name: 'Microsoft MSRC CVRF v3.0',
+VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+FeedUrl: urls.msrc,
+CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
+Status: 'ok',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: msCount,
+Message: 'Synced ' + msCount + ' Windows Server records'
+});
+} else {
+sources.push({
+SourceId: 'msrc',
+Name: 'Microsoft MSRC CVRF v3.0',
+VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+FeedUrl: urls.msrc,
+CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
+Status: 'error',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: 0,
+Message: String(msrcRes && msrcRes.reason ? msrcRes.reason.message : 'Fetch error')
+});
+}
+// 3B. Microsoft SQL Server (NVD API 2.0 -> MSRC Advisory Link, bebas blokir WAF)
+if (sqlRes && sqlRes.status === 'fulfilled') {
+var nvdVulns = Array.isArray(sqlRes.value.vulnerabilities) ? sqlRes.value.vulnerabilities : [];
+var sqlCount = 0;
+for (var sIdx = nvdVulns.length - 1; sIdx >= 0; sIdx--) {
+var wrapper = nvdVulns.at(sIdx);
+var cveObj = wrapper && wrapper.cve;
+var sCve = cveObj && cveObj.id;
+if (!sCve) continue;
+var descs = Array.isArray(cveObj.descriptions) ? cveObj.descriptions : [];
+var enDescObj = descs.find(function (x) { return x.lang === 'en'; }) || descs.at(0);
+var sDesc = enDescObj ? enDescObj.value : sCve;
+var metrics = cveObj.metrics || {};
+var v31 = Array.isArray(metrics.cvssMetricV31) ? metrics.cvssMetricV31.at(0) : null;
+var v30 = Array.isArray(metrics.cvssMetricV30) ? metrics.cvssMetricV30.at(0) : null;
+var cvssData = (v31 && v31.cvssData) || (v30 && v30.cvssData) || null;
+var sScore = cvssData && cvssData.baseScore != null ? Number(cvssData.baseScore) : null;
+var rawSev = (cvssData && cvssData.baseSeverity) || normalizeSeverity('', sScore);
+var normSev = normalizeSeverity(rawSev, sScore);
+var sPub = String(cveObj.published || '').slice(0, 10);
+var sKev = kevMap.get(sCve);
+var sqlVers = [];
+if (sDesc.indexOf('2016') !== -1) sqlVers.push('SQL 2016');
+if (sDesc.indexOf('2017') !== -1) sqlVers.push('SQL 2017');
+if (sDesc.indexOf('2019') !== -1) sqlVers.push('SQL 2019');
+if (sDesc.indexOf('2022') !== -1) sqlVers.push('SQL 2022');
+if (sqlVers.length === 0) sqlVers.push('SQL 2019', 'SQL 2022');
+items.push({
+Id: sCve + '|sql-server',
+CveId: sCve,
+ProductKey: 'sql-server',
+ProductName: 'Microsoft SQL Server',
+Category: 'Database',
+Severity: normSev,
+NormalizedSeverity: normSev,
+CvssScore: sScore,
+CvssVector: (cvssData && cvssData.vectorString) || '',
+Versions: sqlVers,
+ComponentOrPackage: 'SQL Server Database Engine',
+FixedVersion: 'MSRC Security Update',
+Advisories: Array.of(sCve),
+PublishedDate: sPub,
+UpdatedDate: String(cveObj.lastModified || sPub).slice(0, 10),
+IsKev: Boolean(sKev),
+VendorExploited: false,
+KevDueDate: sKev ? sKev.dueDate : null,
+KevNotes: sKev ? sKev.notes : null,
+SourceId: 'msrc-sql',
+SourceName: 'Microsoft SQL Server (MSRC / NVD)',
+SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + sCve),
+Title: sDesc.slice(0, 140),
+Description: sDesc
+});
+sqlCount++;
+}
+sources.push({
+SourceId: 'msrc-sql',
+Name: 'Microsoft SQL Server',
+VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+FeedUrl: urls.nvdSql,
+CoveredProducts: ['SQL 2016', 'SQL 2017', 'SQL 2019', 'SQL 2022'],
+Status: 'ok',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: sqlCount,
+Message: 'Synced ' + sqlCount + ' SQL Server records'
+});
+} else {
+sources.push({
+SourceId: 'msrc-sql',
+Name: 'Microsoft SQL Server',
+VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+FeedUrl: urls.nvdSql,
+CoveredProducts: ['SQL 2016', 'SQL 2017', 'SQL 2019', 'SQL 2022'],
+Status: 'error',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: 0,
+Message: String(sqlRes && sqlRes.reason ? sqlRes.reason.message : 'Fetch error')
+});
+}
 // 4. Oracle Security Alerts (CSAF RSS -> JSON)
 if (oracleRes && oracleRes.status === 'fulfilled') {
 var oraCount = 0;
@@ -510,7 +541,7 @@ RecordCount: 0,
 Message: String(oracleRes && oracleRes.reason ? oracleRes.reason.message : 'Fetch error')
 });
 }
-// 5. Oracle Linux OVAL (Dekompresi com.oracle.elsa-YYYY.xml.bz2 dengan seek-bzip)
+// 5. Oracle Linux OVAL (.xml.bz2)
 if (olOvalRes && olOvalRes.status === 'fulfilled') {
 var olCount = 0;
 var compressedBytes = new Uint8Array(olOvalRes.value);
