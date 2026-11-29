@@ -1,6 +1,8 @@
+const bzip = require('seek-bzip');
+
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Accept': 'application/json, application/xml, text/xml, text/html, */*',
+  'Accept': 'application/json, application/xml, text/xml, text/html, application/octet-stream, */*',
   'Accept-Language': 'en-US,en;q=0.9'
 };
 
@@ -56,12 +58,24 @@ function stripTags(html) {
     .split('&amp;').join('&')
     .split('&lt;').join('<')
     .split('&gt;').join('>')
+    .split('<![CDATA[').join('')
+    .split(']]>').join('')
     .split('\n').join(' ')
     .split('\r').join(' ')
     .split('\t').join(' ')
     .split(' ')
     .filter(Boolean)
     .join(' ');
+}
+
+function extractTagValue(xmlBlock, tagName) {
+  var openTag = '<' + tagName + '>';
+  var closeTag = '</' + tagName + '>';
+  var s = xmlBlock.indexOf(openTag);
+  if (s === -1) return '';
+  var e = xmlBlock.indexOf(closeTag, s + openTag.length);
+  if (e === -1) return '';
+  return stripTags(xmlBlock.slice(s + openTag.length, e));
 }
 
 async function fetchText(url, timeoutMs) {
@@ -85,6 +99,20 @@ async function fetchJson(url, timeoutMs) {
     throw new Error('Blocked/HTML response instead of JSON');
   }
   return JSON.parse(text);
+}
+
+async function fetchBinary(url, timeoutMs) {
+  var controller = new AbortController();
+  var timer = setTimeout(function () {
+    controller.abort();
+  }, timeoutMs || 8000);
+  try {
+    var res = await fetch(url, { headers: HEADERS, signal: controller.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.arrayBuffer();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function classifyOracleProduct(text) {
@@ -123,14 +151,14 @@ module.exports = async function handler(req, res) {
     var sources = [];
     var kevMap = new Map();
 
-    // Perhatikan: Red Hat memakai parameter ?per_page=100 (pakai underscore)
+    var currentYear = new Date().getUTCFullYear();
     var rhQuery = '?per' + '_page=100';
     var urls = {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
       rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json') + rhQuery,
       msrc: makeUrl('api.msrc.' + 'microsoft.com', '/sug/v2.0/en-US/vulnerability') + '?%24top=120',
       oracleRss: makeUrl('www.' + 'oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
-      oracleLinux: makeUrl('linux.' + 'oracle.com', '/errata/'),
+      oracleOval: makeUrl('linux.' + 'oracle.com', '/security/oval/com.oracle.elsa-' + currentYear + '.xml.bz2'),
       pg: makeUrl('www.' + 'postgresql.org', '/support/security/')
     };
 
@@ -140,7 +168,7 @@ module.exports = async function handler(req, res) {
       fetchJson(urls.rh, 6500),
       fetchJson(urls.msrc, 6500),
       fetchText(urls.oracleRss, 6000),
-      fetchText(urls.oracleLinux, 6000),
+      fetchBinary(urls.oracleOval, 8000),
       fetchText(urls.pg, 6000)
     ]);
 
@@ -148,7 +176,7 @@ module.exports = async function handler(req, res) {
     var rhRes = results.at(1);
     var msrcRes = results.at(2);
     var oracleRes = results.at(3);
-    var olRes = results.at(4);
+    var olOvalRes = results.at(4);
     var pgRes = results.at(5);
 
     // 1. CISA KEV
@@ -175,9 +203,22 @@ module.exports = async function handler(req, res) {
         RecordCount: vulns.length,
         Message: 'Synced ' + vulns.length + ' KEV records'
       });
+    } else {
+      sources.push({
+        SourceId: 'cisa-kev',
+        Name: 'CISA KEV Catalog',
+        VendorUrl: makeUrl('www.' + 'cisa.gov', '/known-exploited-vulnerabilities-catalog'),
+        FeedUrl: urls.kev,
+        CoveredProducts: ['Active Exploitation Feed'],
+        Status: 'error',
+        LastSyncUtc: new Date().toISOString(),
+        LatencyMs: Date.now() - t0,
+        RecordCount: 0,
+        Message: String(kevRes && kevRes.reason ? kevRes.reason.message : 'Fetch error')
+      });
     }
 
-    // 2. Red Hat (RHEL + OpenJDK)
+    // 2. Red Hat Security Data API (RHEL + OpenJDK)
     if (rhRes && rhRes.status === 'fulfilled') {
       var list = Array.isArray(rhRes.value) ? rhRes.value : [];
       for (var r = 0; r < list.length; r++) {
@@ -219,40 +260,52 @@ module.exports = async function handler(req, res) {
           UpdatedDate: pub,
           IsKev: Boolean(kev),
           VendorExploited: false,
-          KevDueDate: kev ? kev.dueDate : null,
-          KevNotes: kev ? kev.notes : null,
-          SourceId: 'redhat',
-          SourceName: 'Red Hat Security Data API',
-          SourceUrl: makeUrl('access.' + 'redhat.com', '/security/cve/' + cveId),
-          Title: desc || cveId,
-          Description: desc
-        });
-      }
-      sources.push({
-        SourceId: 'redhat',
-        Name: 'Red Hat Security Data API',
-        VendorUrl: makeUrl('access.' + 'redhat.com', '/security/security-updates/cve'),
-        FeedUrl: urls.rh,
-        CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK'],
-        Status: 'ok',
-        LastSyncUtc: new Date().toISOString(),
-        LatencyMs: Date.now() - t0,
-        RecordCount: list.length,
-        Message: 'Synced ' + list.length + ' records'
-      });
-    }
-
-    // 3. Microsoft MSRC SUG v2.0 (Windows Server)
-    if (msrcRes && msrcRes.status === 'fulfilled') {
-      var msList = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
-      var msCount = 0;
-      for (var mIdx = 0; mIdx < msList.length; mIdx++) {
-        var mv = msList.at(mIdx);
-        var mCve = mv && mv.cveNumber;
-        if (!mCve) continue;
-        var mScore = mv.baseScore != null ? Number(mv.baseScore) : null;
-        var mSev = mv.severity || normalizeSeverity('', mScore);
-        var mPub = String(mv.releaseDate || '').slice(0, 10);
+KevDueDate: kev ? kev.dueDate : null,
+KevNotes: kev ? kev.notes : null,
+SourceId: 'redhat',
+SourceName: 'Red Hat Security Data API',
+SourceUrl: makeUrl('access.' + 'redhat.com', '/security/cve/' + cveId),
+Title: desc || cveId,
+Description: desc
+});
+}
+sources.push({
+SourceId: 'redhat',
+Name: 'Red Hat Security Data API',
+VendorUrl: makeUrl('access.' + 'redhat.com', '/security/security-updates/cve'),
+FeedUrl: urls.rh,
+CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK'],
+Status: 'ok',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: list.length,
+Message: 'Synced ' + list.length + ' records'
+});
+} else {
+sources.push({
+SourceId: 'redhat',
+Name: 'Red Hat Security Data API',
+VendorUrl: makeUrl('access.' + 'redhat.com', '/security/security-updates/cve'),
+FeedUrl: urls.rh,
+CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK'],
+Status: 'error',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: 0,
+Message: String(rhRes && rhRes.reason ? rhRes.reason.message : 'Fetch error')
+});
+}
+// 3. Microsoft MSRC SUG v2.0 (Windows Server)
+if (msrcRes && msrcRes.status === 'fulfilled') {
+var msList = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
+var msCount = 0;
+for (var mIdx = 0; mIdx < msList.length; mIdx++) {
+var mv = msList.at(mIdx);
+var mCve = mv && mv.cveNumber;
+if (!mCve) continue;
+var mScore = mv.baseScore != null ? Number(mv.baseScore) : null;
+var mSev = mv.severity || normalizeSeverity('', mScore);
+var mPub = String(mv.releaseDate || '').slice(0, 10);
 var mKev = kevMap.get(mCve);
 items.push({
 Id: mCve + '|windows-server',
@@ -293,6 +346,19 @@ LastSyncUtc: new Date().toISOString(),
 LatencyMs: Date.now() - t0,
 RecordCount: msCount,
 Message: 'Synced ' + msCount + ' Windows Server records'
+});
+} else {
+sources.push({
+SourceId: 'msrc',
+Name: 'Microsoft MSRC CVRF v3.0',
+VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+FeedUrl: urls.msrc,
+CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
+Status: 'error',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: 0,
+Message: String(msrcRes && msrcRes.reason ? msrcRes.reason.message : 'Fetch error')
 });
 }
 // 4. Oracle Security Alerts (CSAF RSS -> JSON)
@@ -377,48 +443,85 @@ LatencyMs: Date.now() - t0,
 RecordCount: oraCount,
 Message: 'Synced ' + oraCount + ' Oracle CSAF records'
 });
+} else {
+sources.push({
+SourceId: 'oracle-csaf',
+Name: 'Oracle Security Alerts (CSAF)',
+VendorUrl: makeUrl('www.' + 'oracle.com', '/security-alerts/'),
+FeedUrl: urls.oracleRss,
+CoveredProducts: ['Solaris 11.4', 'Oracle Database', 'WebLogic', 'Java / JDK'],
+Status: 'error',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: 0,
+Message: String(oracleRes && oracleRes.reason ? oracleRes.reason.message : 'Fetch error')
+});
 }
-// 5. Oracle Linux Errata (Mengisi kartu Oracle Linux)
-if (olRes && olRes.status === 'fulfilled') {
+// 5. Oracle Linux OVAL (Dekompresi com.oracle.elsa-YYYY.xml.bz2 dengan seek-bzip)
+if (olOvalRes && olOvalRes.status === 'fulfilled') {
 var olCount = 0;
-var olText = String(olRes.value || '');
-var elsaParts = olText.split('ELSA-');
-var seenElsa = new Set();
-for (var ep = 1; ep < elsaParts.length && olCount < 60; ep++) {
-var segOl = elsaParts.at(ep);
-var endHtml = segOl.indexOf('.html');
-if (endHtml === -1 || endHtml > 20) continue;
-var elsaId = 'ELSA-' + segOl.slice(0, endHtml).trim();
-if (seenElsa.has(elsaId)) continue;
-seenElsa.add(elsaId);
-var rowSnippet = stripTags(segOl.slice(endHtml + 5, endHtml + 260));
-var sevOl = rowSnippet.toLowerCase().indexOf('critical') !== -1 ? 'Critical'
-: (rowSnippet.toLowerCase().indexOf('important') !== -1 ? 'High' : 'Medium');
+var compressedBytes = new Uint8Array(olOvalRes.value);
+var decompressedBytes = bzip.decode(compressedBytes);
+var xmlText = new TextDecoder('utf-8').decode(decompressedBytes);
+var defParts = xmlText.split('<definition ');
+for (var dp = defParts.length - 1; dp >= 1 && olCount < 150; dp--) {
+var defBlock = defParts.at(dp);
+var endDef = defBlock.indexOf('');
+if (endDef === -1) continue;
+var entry = defBlock.slice(0, endDef);
+var titleOl = extractTagValue(entry, 'title');
+var descOl = extractTagValue(entry, 'description');
+var elsaId = titleOl.split(':').at(0).trim() || ('ELSA-' + currentYear);
+var cveOl = elsaId;
+var cvePosOl = entry.indexOf('CVE-');
+if (cvePosOl !== -1) {
+var extractedCve = 'CVE-';
+for (var ci = cvePosOl + 4; ci < entry.length; ci++) {
+var cc = entry.charCodeAt(ci);
+if ((cc >= 48 && cc <= 57) || cc === 45) extractedCve += entry.charAt(ci);
+else break;
+}
+if (extractedCve.length >= 11) cveOl = extractedCve;
+}
+var sevPosOl = entry.indexOf('');
+var rawSevOl = sevPosOl !== -1 ? extractTagValue(entry, 'severity') : 'Important';
+var normSevOl = normalizeSeverity(rawSevOl, null);
+var issuedDate = currentYear + '-01-01';
+var issuedMarker = 'issued date="';
+var issuedPos = entry.indexOf(issuedMarker);
+if (issuedPos !== -1) {
+issuedDate = entry.slice(issuedPos + issuedMarker.length, issuedPos + issuedMarker.length + 10);
+}
+var versOl = [];
+if (entry.indexOf('Oracle Linux 8') !== -1) versOl.push('OL 8');
+if (entry.indexOf('Oracle Linux 9') !== -1) versOl.push('OL 9');
+if (versOl.length === 0) versOl.push('OL 8', 'OL 9');
+var kevOl = kevMap.get(cveOl);
 items.push({
-Id: elsaId + '|oracle-linux',
-CveId: elsaId,
+Id: cveOl + '|oracle-linux',
+CveId: cveOl,
 ProductKey: 'oracle-linux',
 ProductName: 'Oracle Linux',
 Category: 'OS',
-Versions: ['OL 8', 'OL 9'],
-Severity: sevOl,
-NormalizedSeverity: sevOl,
-CvssScore: sevOl === 'Critical' ? 9.1 : (sevOl === 'High' ? 7.5 : 5.3),
+Versions: versOl,
+Severity: rawSevOl,
+NormalizedSeverity: normSevOl,
+CvssScore: normSevOl === 'Critical' ? 9.1 : (normSevOl === 'High' ? 7.5 : 5.3),
 CvssVector: '',
-ComponentOrPackage: 'Oracle Linux Security Advisory',
+ComponentOrPackage: 'Oracle Linux RPM',
 FixedVersion: elsaId,
 Advisories: Array.of(elsaId),
-PublishedDate: elsaId.slice(5, 9) + '-11-01',
-UpdatedDate: elsaId.slice(5, 9) + '-11-01',
-IsKev: false,
+PublishedDate: issuedDate,
+UpdatedDate: issuedDate,
+IsKev: Boolean(kevOl),
 VendorExploited: false,
-KevDueDate: null,
-KevNotes: null,
+KevDueDate: kevOl ? kevOl.dueDate : null,
+KevNotes: kevOl ? kevOl.notes : null,
 SourceId: 'oracle-linux',
-SourceName: 'Oracle Linux Security Errata',
+SourceName: 'Oracle Linux OVAL',
 SourceUrl: makeUrl('linux.' + 'oracle.com', '/errata/' + elsaId + '.html'),
-Title: rowSnippet || elsaId,
-Description: rowSnippet || elsaId
+Title: titleOl || cveOl,
+Description: descOl || titleOl || cveOl
 });
 olCount++;
 }
@@ -426,16 +529,29 @@ sources.push({
 SourceId: 'oracle-linux',
 Name: 'Oracle Linux OVAL',
 VendorUrl: makeUrl('linux.' + 'oracle.com', '/security/'),
-FeedUrl: urls.oracleLinux,
+FeedUrl: urls.oracleOval,
 CoveredProducts: ['Oracle Linux 8', 'Oracle Linux 9'],
 Status: 'ok',
 LastSyncUtc: new Date().toISOString(),
 LatencyMs: Date.now() - t0,
 RecordCount: olCount,
-Message: 'Synced ' + olCount + ' Oracle Linux advisories'
+Message: 'Synced ' + olCount + ' records from OVAL bz2'
+});
+} else {
+sources.push({
+SourceId: 'oracle-linux',
+Name: 'Oracle Linux OVAL',
+VendorUrl: makeUrl('linux.' + 'oracle.com', '/security/'),
+FeedUrl: urls.oracleOval,
+CoveredProducts: ['Oracle Linux 8', 'Oracle Linux 9'],
+Status: 'error',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: 0,
+Message: String(olOvalRes && olOvalRes.reason ? olOvalRes.reason.message : 'Fetch error')
 });
 }
-// 6. PostgreSQL Security Table (Pencocokan CVE tanpa bergantung urutan tbody)
+// 6. PostgreSQL Security Table
 if (pgRes && pgRes.status === 'fulfilled') {
 var pgCount = 0;
 var html = String(pgRes.value || '');
@@ -445,7 +561,6 @@ var rowHtml = trParts.at(tr);
 var upperRow = rowHtml.toUpperCase();
 var cvePos = upperRow.indexOf('CVE-');
 if (cvePos === -1) continue;
-// Ekstrak CVE-YYYY-NNNNN karakter demi karakter (hanya digit dan tanda '-')
 var pgCve = 'CVE-';
 for (var chIdx = cvePos + 4; chIdx < upperRow.length; chIdx++) {
 var code = upperRow.charCodeAt(chIdx);
@@ -518,6 +633,19 @@ LastSyncUtc: new Date().toISOString(),
 LatencyMs: Date.now() - t0,
 RecordCount: pgCount,
 Message: 'Synced ' + pgCount + ' PostgreSQL records'
+});
+} else {
+sources.push({
+SourceId: 'postgresql',
+Name: 'PostgreSQL Security',
+VendorUrl: urls.pg,
+FeedUrl: urls.pg,
+CoveredProducts: ['PostgreSQL'],
+Status: 'error',
+LastSyncUtc: new Date().toISOString(),
+LatencyMs: Date.now() - t0,
+RecordCount: 0,
+Message: String(pgRes && pgRes.reason ? pgRes.reason.message : 'Fetch error')
 });
 }
 var byProduct = {};
