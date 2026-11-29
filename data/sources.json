@@ -96,27 +96,6 @@
       ]
     }
   ],
-  stats: {
-    total: 2477,
-    kevOrExploited: 3,
-    byProduct: {
-      rhel: 166,
-      windows-server: 1790,
-      weblogic: 45,
-      oracle-db: 64,
-      java-jdk: 38,
-      solaris: 6,
-      oracle-linux: 250,
-      postgresql: 118
-    },
-    bySeverity: {
-      Critical: 189,
-      High: 2023,
-      Medium: 176,
-      Low: 37,
-      Unknown: 52
-    },
-    serverTimeUtc: "2026-11-29T13:34:42.0358644Z",
-    refreshIntervalSeconds: 300
+      refreshIntervalSeconds: 300
   }
 }
