@@ -1,5 +1,5 @@
-import cves from '../data/cves.json';
+import sources from '../data/sources.json';
 
 export default function handler(req, res) {
-  res.status(200).json(cves);
+  res.status(200).json(sources);
 }
