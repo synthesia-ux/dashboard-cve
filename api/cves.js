@@ -49,12 +49,12 @@ function normalizeSeverity(raw, cvss) {
 
 function cleanHtml(html) {
   return String(html || '')
-    .replace(new RegExp('<[^>]+>', 'g'), ' ')
-    .replace(new RegExp('&quot;', 'g'), '"')
-    .replace(new RegExp('&amp;', 'g'), '&')
-    .replace(new RegExp('&lt;', 'g'), '<')
-    .replace(new RegExp('&gt;', 'g'), '>')
-    .replace(new RegExp('\\s+', 'g'), ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -62,7 +62,7 @@ async function fetchText(url, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(function () {
     controller.abort();
-  }, timeoutMs || 6500);
+  }, timeoutMs || 7000);
   try {
     const res = await fetch(url, { headers: HEADERS, signal: controller.signal });
     const text = await res.text();
@@ -101,24 +101,24 @@ module.exports = async function handler(req, res) {
 
     const afterDate = new Date(Date.now() - 60 * 86400 * 1000).toISOString().slice(0, 10);
     const urls = {
-      kev: makeUrl('www.cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
+      kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
       rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json', {
         after: afterDate,
         per_page: '100',
         isCompressed: 'false'
       }),
       msrc: makeUrl('api.msrc.' + 'microsoft.com', '/cvrf/v3.0/updates'),
-      oracleRss: makeUrl('://oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
-      pg: makeUrl('www.postgresql.org', '/support/security/')
+      oracleRss: makeUrl('www.' + 'oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
+      pg: makeUrl('www.' + 'postgresql.org', '/support/security/')
     };
 
     const t0 = Date.now();
     const results = await Promise.allSettled([
-      fetchJson(urls.kev, 5500),
-      fetchJson(urls.rh, 6000),
-      fetchJson(urls.msrc, 5500),
-      fetchText(urls.oracleRss, 5500),
-      fetchText(urls.pg, 5500)
+      fetchJson(urls.kev, 6000),
+      fetchJson(urls.rh, 6500),
+      fetchJson(urls.msrc, 6000),
+      fetchText(urls.oracleRss, 6000),
+      fetchText(urls.pg, 6000)
     ]);
 
     const kevRes = results.at(0);
@@ -141,7 +141,7 @@ module.exports = async function handler(req, res) {
       sources.push({
         SourceId: 'cisa-kev',
         Name: 'CISA KEV Catalog',
-        VendorUrl: makeUrl('www.cisa.gov', '/known-exploited-vulnerabilities-catalog'),
+        VendorUrl: makeUrl('www.' + 'cisa.gov', '/known-exploited-vulnerabilities-catalog'),
         FeedUrl: urls.kev,
         CoveredProducts: ['Active Exploitation Feed'],
         Status: 'ok',
@@ -155,7 +155,6 @@ module.exports = async function handler(req, res) {
     // 2. Red Hat (RHEL + OpenJDK)
     if (rhRes && rhRes.status === 'fulfilled') {
       const list = Array.isArray(rhRes.value) ? rhRes.value : [];
-      const javaRegex = new RegExp('openjdk|java-1\\.|java-11|java-17|java-21|java-25', 'i');
       for (const d of list) {
         if (!d || !d.CVE) continue;
         const cveId = d.CVE;
@@ -166,7 +165,7 @@ module.exports = async function handler(req, res) {
         const pub = String(d.public_date || '').slice(0, 10);
         const kev = kevMap.get(cveId);
         const pkgSummary = pkgs.slice(0, 3).join(', ') || 'RHEL Package';
-        const isJava = javaRegex.test(desc + ' ' + pkgSummary);
+        const isJava = /openjdk|java-1\.|java-11|java-17|java-21|java-25/i.test(desc + ' ' + pkgSummary);
 
         const versions = [];
         if (pkgs.some(function (p) { return p.indexOf('el7') !== -1; })) versions.push('RHEL 7');
@@ -229,7 +228,7 @@ module.exports = async function handler(req, res) {
 
       if (latest && latest.CvrfUrl) {
         try {
-          const doc = await fetchJson(latest.CvrfUrl, 5500);
+          const doc = await fetchJson(latest.CvrfUrl, 8000);
           const pidMap = new Map();
           const fullProducts = (doc.ProductTree && Array.isArray(doc.ProductTree.FullProductName)) ? doc.ProductTree.FullProductName : [];
           for (const fp of fullProducts) {
@@ -244,8 +243,8 @@ module.exports = async function handler(req, res) {
           for (const v of vulns) {
             const cveId = v.CVE;
             if (!cveId) continue;
-const versSet = new Set();
-const pStatuses = Array.isArray(v.ProductStatuses) ? v.ProductStatuses : [];
+            const versSet = new Set();
+            const pStatuses = Array.isArray(v.ProductStatuses) ? v.ProductStatuses : [];
 for (const ps of pStatuses) {
 if (Number(ps.Type) !== 3) continue;
 const pids = Array.isArray(ps.ProductID) ? ps.ProductID : [];
@@ -294,7 +293,7 @@ Description: (v.Title && v.Title.Value) ? v.Title.Value : cveId
 msCount++;
 }
 } catch (innerErr) {
-// Fallback jika dokumen CVRF penuh melebihi batas timeout
+// Abaikan jika CVRF timeout
 }
 }
 sources.push({
@@ -313,14 +312,13 @@ Message: 'Synced ' + msCount + ' Windows Server records'
 // 4. Oracle Security Alerts (CSAF RSS -> JSON)
 if (oracleRes && oracleRes.status === 'fulfilled') {
 let oraCount = 0;
-const linkRegex = new RegExp('(https:\/\/www\.oracle\.com\/docs\/tech\/security-alerts\/[^<]+\.json)<\/link>', 'gi');
 const csafLinks = [];
-let m;
-while ((m = linkRegex.exec(oracleRes.value)) !== null) {
-if (csafLinks.indexOf(m.at(1)) === -1) csafLinks.push(m.at(1));
+const linkMatches = oracleRes.value.match(/https?://[^<\s"']+csaf.json/gi) || [];
+for (const u of linkMatches) {
+if (csafLinks.indexOf(u) === -1) csafLinks.push(u);
 }
 const csafDocs = await Promise.allSettled(
-csafLinks.slice(0, 2).map(function (u) { return fetchJson(u, 5000); })
+csafLinks.slice(0, 2).map(function (u) { return fetchJson(u, 6000); })
 );
 for (const dr of csafDocs) {
 if (dr.status !== 'fulfilled' || !dr.value) continue;
@@ -361,7 +359,7 @@ KevDueDate: kev ? kev.dueDate : null,
 KevNotes: kev ? kev.notes : null,
 SourceId: 'oracle-csaf',
 SourceName: 'Oracle Security Alerts (CSAF)',
-SourceUrl: makeUrl('oracle.com', '/security-alerts/'),
+SourceUrl: makeUrl('www.' + 'oracle.com', '/security-alerts/'),
 Title: title || cveId,
 Description: notes || title || cveId
 });
@@ -371,7 +369,7 @@ oraCount++;
 sources.push({
 SourceId: 'oracle-csaf',
 Name: 'Oracle Security Alerts (CSAF)',
-VendorUrl: makeUrl('oracle.com', '/security-alerts/'),
+VendorUrl: makeUrl('www.' + 'oracle.com', '/security-alerts/'),
 FeedUrl: urls.oracleRss,
 CoveredProducts: ['Solaris 11.4', 'Oracle Database', 'WebLogic', 'Java / JDK'],
 Status: 'ok',
@@ -384,28 +382,21 @@ Message: 'Synced ' + oraCount + ' Oracle CSAF records'
 // 5. PostgreSQL Security Table
 if (pgRes && pgRes.status === 'fulfilled') {
 let pgCount = 0;
-const tbodyRegex = new RegExp('<table[^>]class="table[^"]"[^>]>[\s\S]?([\s\S]?)<\/tbody>', 'i');
-const rowRegex = new RegExp('([\s\S]?)<\/tr>', 'gi');
-const tdRegex = new RegExp('<td[^>]>([\s\S]?)<\/td>', 'gi');
-const cveRegex = new RegExp('CVE-\d{4}-\d+');
-const scoreRegex = new RegExp('>(\d+\.\d+)<\/a>');
-const brRegex = new RegExp('<br\s*\/?>', 'i');
-const moreRegex = new RegExp('more details', 'gi');
-const tbodyMatch = pgRes.value.match(tbodyRegex);
+const tbodyMatch = pgRes.value.match(/<table[^>]>[\s\S]?([\s\S]?)</tbody>/i);
 if (tbodyMatch) {
-const rows = tbodyMatch.at(1).match(rowRegex) || [];
+const rows = tbodyMatch.at(1).match(/([\s\S]?)</tr>/gi) || [];
 for (const row of rows) {
-const tds = Array.from(row.matchAll(tdRegex));
+const tds = Array.from(row.matchAll(/<td[^>]>([\s\S]?)</td>/gi));
 if (tds.length < 5) continue;
 const colRef = tds.at(0).at(1);
-const cveMatch = colRef.match(cveRegex);
+const cveMatch = colRef.match(/CVE-\d{4}-\d+/);
 if (!cveMatch) continue;
 const cveId = cveMatch.at(0);
 const colAffected = cleanHtml(tds.at(1).at(1));
 const colFixed = cleanHtml(tds.at(2).at(1));
 const colCompCvss = tds.at(3).at(1);
-const colDesc = cleanHtml(tds.at(4).at(1).replace(moreRegex, ''));
-const scoreMatch = colCompCvss.match(scoreRegex);
+const colDesc = cleanHtml(tds.at(4).at(1).replace(/more details/gi, ''));
+const scoreMatch = colCompCvss.match(/>(\d+.\d+)</a>/);
 const score = scoreMatch ? Number(scoreMatch.at(1)) : null;
 const normSev = normalizeSeverity('', score);
 const kev = kevMap.get(cveId);
@@ -433,9 +424,9 @@ KevDueDate: kev ? kev.dueDate : null,
 KevNotes: kev ? kev.notes : null,
 SourceId: 'postgresql',
 SourceName: 'PostgreSQL Security Information',
-SourceUrl: makeUrl('www.postgresql.org', '/support/security/' + cveId + '/'),
+SourceUrl: makeUrl('www.' + 'postgresql.org', '/support/security/' + cveId + '/'),
 Advisories: Array.of(cveId),
-ComponentOrPackage: cleanHtml(colCompCvss.split(brRegex).at(0)),
+ComponentOrPackage: cleanHtml(colCompCvss.split(/<br\s*/?>/i).at(0)),
 FixedVersion: colFixed ? 'Fixed in ' + colFixed : 'See announcement'
 });
 pgCount++;
