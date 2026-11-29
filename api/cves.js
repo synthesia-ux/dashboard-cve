@@ -7,22 +7,22 @@ const SOURCES_META = {
   kev: {
     SourceId: 'cisa-kev',
     Name: 'CISA KEV Catalog',
-    VendorUrl: 'https://cisa.gov' + '/known-exploited-vulnerabilities-catalog',
-    FeedUrl: 'https://cisa.gov' + '/sites/default/files/feeds/known_exploited_vulnerabilities.json',
+    VendorUrl: 'https://' + 'www.cisa.gov/known-exploited-vulnerabilities-catalog',
+    FeedUrl: 'https://' + 'www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
     CoveredProducts: ['Active Exploitation Feed']
   },
   redhat: {
     SourceId: 'redhat',
     Name: 'Red Hat Security Data API',
-    VendorUrl: 'https://redhat.com' + '/security/security-updates/cve',
-    FeedUrl: 'https://redhat.com' + '/hydra/rest/securitydata/cve.json',
+    VendorUrl: 'https://' + '://redhat.com',
+    FeedUrl: 'https://' + '://redhat.com',
     CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK']
   },
   msrc: {
     SourceId: 'msrc',
     Name: 'Microsoft MSRC CVRF v3.0',
-    VendorUrl: 'https://microsoft.com' + '/update-guide/',
-    FeedUrl: 'https://microsoft.com' + '/cvrf/v3.0/updates',
+    VendorUrl: 'https://' + '://microsoft.com',
+    FeedUrl: 'https://' + '://microsoft.com',
     CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025']
   }
 };
