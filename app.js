@@ -122,44 +122,36 @@
 
   async function fetchInitialData() {
     try {
-      const [srcRes, cveRes] = await Promise.all([
-        fetch('/api/sources'),
-        fetch('/api/cves')
-      ]);
-      const srcJson = await srcRes.json();
+      const cveRes = await fetch('/api/cves');
+      if (!cveRes.ok) throw new Error('HTTP ' + cveRes.status);
       const cveJson = await cveRes.json();
-      state.sources = srcJson.sources || [];
-      state.stats = cveJson.stats || srcJson.stats || {};
+
+      state.sources = cveJson.sources || [];
+      state.stats = cveJson.stats || {};
       state.allItems = cveJson.items || [];
+
       renderSources();
       renderProductCards();
       applyFiltersAndRender();
+
+      els.sseStatus.classList.remove('disconnected');
+      els.sseLabel.textContent = 'Live Sync Active';
       els.lastUpdatedLabel.textContent = 'Synced ' + new Date().toLocaleTimeString();
+      setTicker('Live refresh completed across ' + state.sources.length + ' principal vendor sources');
     } catch (err) {
+      els.sseStatus.classList.add('disconnected');
+      els.sseLabel.textContent = 'Sync Error';
       setTicker('Error loading data: ' + err.message);
     }
   }
 
   function connectSse() {
-    const es = new EventSource('/api/events');
-    es.onopen = () => {
-      els.sseStatus.classList.remove('disconnected');
-      els.sseLabel.textContent = 'Live Stream Active';
-    };
-    es.onerror = () => {
-      els.sseStatus.classList.add('disconnected');
-      els.sseLabel.textContent = 'Reconnecting...';
-    };
-    es.addEventListener('snapshot', (e) => {
-      const data = JSON.parse(e.data);
-      if (data.sources) {
-        state.sources = data.sources;
-        renderSources();
-      }
-      if (data.stats) {
-        state.stats = data.stats;
-        renderProductCards();
-      }
+    if (autoSyncTimer) clearInterval(autoSyncTimer);
+    const sec = Number(els.refreshInterval ? els.refreshInterval.value : 300);
+    if (sec > 0) {
+      autoSyncTimer = setInterval(fetchInitialData, sec * 1000);
+    }
+  }
     });
     es.addEventListener('source_status', (e) => {
       const st = JSON.parse(e.data);
