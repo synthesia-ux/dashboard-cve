@@ -1,536 +1,606 @@
-(function () {
-  'use strict';
-
-  var PRODUCT_DEFS = [
-    { key: 'rhel', name: 'Red Hat Enterprise Linux', group: 'os', versions: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10'], host: '://redhat.com' },
-    { key: 'windows-server', name: 'Windows Server', group: 'os', versions: ['2016', '2019', '2022', '2025'], host: '://microsoft.com' },
-    { key: 'solaris', name: 'Oracle Solaris 11.4', group: 'os', versions: ['Solaris 11.4'], host: '://oracle.com' },
-    { key: 'oracle-linux', name: 'Oracle Linux', group: 'os', versions: ['OL 8', 'OL 9'], host: '://oracle.com' },
-    { key: 'oracle-db', name: 'Oracle Database', group: 'db', versions: ['19c', '21c', '23ai'], host: '://oracle.com' },
-    { key: 'weblogic', name: 'Oracle WebLogic Server', group: 'db', versions: ['12.2.1.4', '14.1.1', '14.1.2', '15.1.1'], host: '://oracle.com' },
-    { key: 'postgresql', name: 'PostgreSQL', group: 'db', versions: ['PG 15', 'PG 16', 'PG 17', 'PG 18'], host: 'postgresql.org/support/security' },
-    { key: 'java-jdk', name: 'Java / JDK', group: 'db', versions: ['11', '17', '21', '25', 'OpenJDK'], host: 'Oracle Java SE & Red Hat OpenJDK' }
+(() => {
+  const PRODUCTS = [
+    {
+      key: 'rhel',
+      name: 'Red Hat Enterprise Linux',
+      vendor: 'access.redhat.com',
+      group: 'os',
+      versions: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10']
+    },
+    {
+      key: 'windows-server',
+      name: 'Windows Server',
+      vendor: 'api.msrc.microsoft.com',
+      group: 'os',
+      versions: ['2016', '2019', '2022', '2025']
+    },
+    {
+      key: 'solaris',
+      name: 'Oracle Solaris 11.4',
+      vendor: 'oracle.com/security-alerts',
+      group: 'os',
+      versions: ['Solaris 11.4']
+    },
+    {
+      key: 'oracle-linux',
+      name: 'Oracle Linux',
+      vendor: 'linux.oracle.com/security/oval',
+      group: 'os',
+      versions: ['OL 8', 'OL 9']
+    },
+    {
+      key: 'oracle-db',
+      name: 'Oracle Database',
+      vendor: 'oracle.com/security-alerts',
+      group: 'app',
+      versions: ['19.', '21.', '23.']
+    },
+    {
+      key: 'postgresql',
+      name: 'PostgreSQL',
+      vendor: 'postgresql.org/support/security',
+      group: 'app',
+      versions: ['PG 15', 'PG 16', 'PG 17', 'PG 18']
+    },
+    {
+      key: 'weblogic',
+      name: 'Oracle WebLogic Server',
+      vendor: 'oracle.com/security-alerts',
+      group: 'app',
+      versions: ['12.2.1.4', '14.1.1', '14.1.2', '15.1.1']
+    },
+    {
+      key: 'java-jdk',
+      name: 'Java / JDK',
+      vendor: 'Oracle Java SE & Red Hat OpenJDK',
+      group: 'app',
+      versions: ['11.', '17.', '21.', '25.', 'OpenJDK']
+    }
   ];
 
-  var state = {
-    sources: [],
-    stats: { total: 0, kevOrExploited: 0, byProduct: {}, bySeverity: {} },
+  const state = {
     allItems: [],
     filteredItems: [],
-    selectedProduct: 'all',
-    search: '',
+    sources: [],
+    stats: {},
+    product: 'all',
+    version: 'all',
     category: 'all',
     severity: 'all',
-    sortBy: 'newest',
     kevOnly: false,
+    search: '',
+    sortBy: 'date',
     page: 1,
-    pageSize: 25
+    pageSize: 60
   };
 
-  var autoSyncTimer = null;
+  const els = {
+    sseStatus: document.getElementById('sseStatus'),
+    sseLabel: document.getElementById('sseLabel'),
+    liveTicker: document.getElementById('liveTicker'),
+    sourcesGrid: document.getElementById('sourcesGrid'),
+    osGrid: document.getElementById('osGrid'),
+    appGrid: document.getElementById('appGrid'),
+    kpiTotal: document.getElementById('kpiTotal'),
+    kpiCritical: document.getElementById('kpiCritical'),
+    kpiHigh: document.getElementById('kpiHigh'),
+    kpiKev: document.getElementById('kpiKev'),
+    kpiScope: document.getElementById('kpiScope'),
+    lastUpdatedLabel: document.getElementById('lastUpdatedLabel'),
+    severityBar: document.getElementById('severityBar'),
+    severityLegend: document.getElementById('severityLegend'),
+    searchInput: document.getElementById('searchInput'),
+    filterCategory: document.getElementById('filterCategory'),
+    filterSeverity: document.getElementById('filterSeverity'),
+    sortSelect: document.getElementById('sortSelect'),
+    filterKev: document.getElementById('filterKev'),
+    activeFilters: document.getElementById('activeFilters'),
+    cveTableBody: document.getElementById('cveTableBody'),
+    paginationInfo: document.getElementById('paginationInfo'),
+    btnPrevPage: document.getElementById('btnPrevPage'),
+    btnNextPage: document.getElementById('btnNextPage'),
+    refreshInterval: document.getElementById('refreshInterval'),
+    drawerBackdrop: document.getElementById('drawerBackdrop'),
+    detailDrawer: document.getElementById('detailDrawer'),
+    drawerCveId: document.getElementById('drawerCveId'),
+    drawerBadges: document.getElementById('drawerBadges'),
+    drawerBody: document.getElementById('drawerBody')
+  };
 
-  function q(selector) {
-    return document.querySelector(selector);
-  }
-
-  function qa(selector) {
-    return Array.from(document.querySelectorAll(selector));
-  }
-
-  function esc(val) {
-    return String(val == null ? '' : val)
-      .split('&').join('&amp;')
-      .split('<').join('&lt;')
-      .split('>').join('&gt;')
-      .split('"').join('&quot;');
-  }
-
-  function mapProductKey(k) {
-    if (k === 'oracle-solaris') return 'solaris';
-    return k || 'other';
-  }
-
-  function mapCategory(item) {
-    var cat = String(item.Category || '').toLowerCase();
-    var pk = mapProductKey(item.ProductKey);
-    if (cat.indexOf('os') !== -1 || cat.indexOf('operating') !== -1 || pk === 'rhel' || pk === 'windows-server' || pk === 'solaris' || pk === 'oracle-linux') {
-      return 'os';
-    }
-    if (cat.indexOf('data') !== -1 || pk === 'oracle-db' || pk === 'postgresql') {
-      return 'database';
-    }
-    if (cat.indexOf('mid') !== -1 || pk === 'weblogic') {
-      return 'middleware';
-    }
-    if (cat.indexOf('run') !== -1 || cat.indexOf('java') !== -1 || pk === 'java-jdk') {
-      return 'runtime';
-    }
-    return 'other';
-  }
-
-  function findContainers() {
-    var grids = qa('.product-grid, .products-grid, .stack-grid, .cards-grid');
-    var osContainer = q('#osProductGrid, #osGrid, #osCards') || grids.at(0) || null;
-    var dbContainer = q('#dbProductGrid, #dbGrid, #dbCards') || grids.at(1) || null;
-
-    if (!osContainer || !dbContainer) {
-      var headings = qa('h2, h3, h4, .section-label, .group-title');
-      for (var i = 0; i < headings.length; i++) {
-        var txt = headings.at(i).textContent.trim().toLowerCase();
-        if (!osContainer && txt === 'operating systems' && headings.at(i).nextElementSibling) {
-          osContainer = headings.at(i).nextElementSibling;
-        }
-        if (!dbContainer && txt.indexOf('databases, middleware') !== -1 && headings.at(i).nextElementSibling) {
-          dbContainer = headings.at(i).nextElementSibling;
-        }
-      }
-    }
-
-    var sourceContainer = q('#sourceBar, #sourcesBar, #sourcesStrip, .sources-list, .source-pills');
-    if (!sourceContainer) {
-      var h2s = qa('h2, h3');
-      for (var j = 0; j < h2s.length; j++) {
-        if (h2s.at(j).textContent.trim().toLowerCase().indexOf('official principal sources') !== -1) {
-          var parent = h2s.at(j).parentElement;
-          if (parent) {
-            sourceContainer = parent.querySelector('div:last-child') || parent;
-          }
-        }
-      }
-    }
-
-    return {
-      osContainer: osContainer,
-      dbContainer: dbContainer,
-      sourceContainer: sourceContainer
-    };
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   function setTicker(msg) {
-    var el = q('#liveTicker, #feedTicker, .ticker-text, .feed-status');
-    if (el) {
-      el.textContent = msg;
-      return;
-    }
-    var spans = qa('span, div');
-    for (var i = 0; i < spans.length; i++) {
-      var t = spans.at(i).textContent.trim();
-      if (t.indexOf('Waiting for feed events') !== -1 || t.indexOf('Live refresh completed') !== -1 || t.indexOf('Error loading data') !== -1 || t.indexOf('Syncing live feeds') !== -1) {
-        spans.at(i).textContent = msg;
-        break;
-      }
+    const now = new Date().toLocaleTimeString();
+    els.liveTicker.textContent = `[${now}] ${msg}`;
+  }
+
+  async function fetchInitialData() {
+    try {
+      const [srcRes, cveRes] = await Promise.all([
+        fetch('/api/sources'),
+        fetch('/api/cves')
+      ]);
+      const srcJson = await srcRes.json();
+      const cveJson = await cveRes.json();
+      state.sources = srcJson.sources || [];
+      state.stats = cveJson.stats || srcJson.stats || {};
+      state.allItems = cveJson.items || [];
+      renderSources();
+      renderProductCards();
+      applyFiltersAndRender();
+      els.lastUpdatedLabel.textContent = 'Synced ' + new Date().toLocaleTimeString();
+    } catch (err) {
+      setTicker('Error loading data: ' + err.message);
     }
   }
 
-  function setLiveBadge(isOk, labelText) {
-    var badge = q('#sseLabel, .live-label, .stream-status');
-    var dot = q('#sseStatus, .live-dot, .status-dot');
-    if (dot) {
-      if (isOk) dot.classList.remove('disconnected');
-      else dot.classList.add('disconnected');
-    }
-    if (badge) {
-      badge.textContent = labelText;
-      return;
-    }
-    var candidates = qa('span, div, button');
-    for (var i = 0; i < candidates.length; i++) {
-      var txt = candidates.at(i).textContent.trim();
-      if (txt === 'Connecting live stream...' || txt === 'Reconnecting...' || txt === 'Live Sync Active' || txt === 'Sync Error') {
-        candidates.at(i).textContent = labelText;
-        break;
+  function connectSse() {
+    const es = new EventSource('/api/events');
+    es.onopen = () => {
+      els.sseStatus.classList.remove('disconnected');
+      els.sseLabel.textContent = 'Live Stream Active';
+    };
+    es.onerror = () => {
+      els.sseStatus.classList.add('disconnected');
+      els.sseLabel.textContent = 'Reconnecting...';
+    };
+    es.addEventListener('snapshot', (e) => {
+      const data = JSON.parse(e.data);
+      if (data.sources) {
+        state.sources = data.sources;
+        renderSources();
       }
-    }
+      if (data.stats) {
+        state.stats = data.stats;
+        renderProductCards();
+      }
+    });
+    es.addEventListener('source_status', (e) => {
+      const st = JSON.parse(e.data);
+      const idx = state.sources.findIndex(s => s.SourceId === st.SourceId);
+      if (idx >= 0) state.sources[idx] = st;
+      else state.sources.push(st);
+      renderSources();
+      setTicker(`${st.Name}: ${st.Status.toUpperCase()} — ${st.Message || ''}`);
+    });
+    es.addEventListener('new_cves', (e) => {
+      const info = JSON.parse(e.data);
+      setTicker(`New advisories detected from ${info.sourceId}: +${info.count} records`);
+    });
+    es.addEventListener('sync_complete', () => {
+      setTicker('Live refresh completed across all principal vendor websites');
+      fetchInitialData();
+    });
   }
 
   function renderSources() {
-    var c = findContainers();
-    if (!c.sourceContainer || !state.sources.length) return;
-
-    var pillsHtml = state.sources.map(function (s) {
-      var ok = s.Status === 'ok';
-      var dotColor = ok ? '#22c55e' : '#ef4444';
-      return '<a href="' + esc(s.VendorUrl || '#') + '" target="_blank" rel="noopener" ' +
-        'style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:3px;border-radius:6px;background:rgba(30,41,59,0.85);border:1px solid rgba(148,163,184,0.2);color:#e2e8f0;font-size:12px;text-decoration:none;">' +
-        '<span style="width:7px;height:7px;border-radius:50%;background:' + dotColor + ';display:inline-block;"></span>' +
-        '<span>' + esc(s.Name) + '</span>' +
-        '<strong style="color:#38bdf8;">' + (ok ? (s.RecordCount || 0) : 'ERR') + '</strong>' +
-        '</a>';
+    els.sourcesGrid.innerHTML = state.sources.map(s => {
+      const st = (s.Status || 'idle').toLowerCase();
+      const badgeCls = st === 'ok' ? 'status-ok' : st === 'syncing' ? 'status-syncing' : st === 'error' ? 'status-error' : 'status-idle';
+      const syncTime = s.LastSyncUtc ? new Date(s.LastSyncUtc).toLocaleTimeString() : 'Pending';
+      return `
+        <div class="source-card">
+          <div class="source-top">
+            <a class="source-name" href="${esc(s.VendorUrl)}" target="_blank" rel="noopener">${esc(s.Name)}</a>
+            <span class="status-badge ${badgeCls}">${esc(st)}</span>
+          </div>
+          <div class="source-meta">
+            <span><strong>${Number(s.RecordCount || 0).toLocaleString()}</strong> records</span>
+            <span>${s.LatencyMs ? s.LatencyMs + ' ms' : '—'}</span>
+          </div>
+          <div class="source-actions">
+            <span title="${esc(s.Message || '')}">Last sync: ${esc(syncTime)}</span>
+            <button class="mini-sync" data-sync="${esc(s.SourceId)}">Sync Now</button>
+          </div>
+        </div>`;
     }).join('');
 
-    var existing = q('#dynamicSourcePills');
-    if (existing) {
-      existing.innerHTML = pillsHtml;
-    } else {
-      var wrap = document.createElement('div');
-      wrap.id = 'dynamicSourcePills';
-      wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;';
-      wrap.innerHTML = pillsHtml;
-      c.sourceContainer.appendChild(wrap);
-    }
+    els.sourcesGrid.querySelectorAll('[data-sync]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const sid = btn.getAttribute('data-sync');
+        setTicker(`Triggering live sync for ${sid}...`);
+        await fetch('/api/refresh?source=' + encodeURIComponent(sid));
+        setTimeout(fetchInitialData, 2500);
+      });
+    });
   }
 
   function renderProductCards() {
-    var c = findContainers();
-    if (!c.osContainer || !c.dbContainer) return;
-
-    var counts = {};
-    for (var i = 0; i < state.allItems.length; i++) {
-      var pk = mapProductKey(state.allItems.at(i).ProductKey);
-      counts[pk] = (counts[pk] || 0) + 1;
-    }
-
-    function buildCard(p) {
-      var isSelected = state.selectedProduct === p.key;
-      var cnt = counts[p.key] || 0;
-      var borderStyle = isSelected
-        ? 'border:1px solid #38bdf8;background:rgba(14,165,233,0.14);'
-        : 'border:1px solid rgba(148,163,184,0.16);background:rgba(15,23,42,0.75);';
-      var chips = p.versions.map(function (v) {
-        return '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(51,65,85,0.7);color:#cbd5e1;">' + esc(v) + '</span>';
+    const byProd = (state.stats && state.stats.byProduct) || {};
+    const buildCard = (p) => {
+      const count = byProd[p.key] || 0;
+      const isActive = state.product === p.key;
+      const chips = p.versions.map(v => {
+        const chipActive = isActive && state.version === v;
+        return `<span class="ver-chip ${chipActive ? 'active' : ''}" data-product="${p.key}" data-version="${esc(v)}">${esc(v)}</span>`;
       }).join('');
+      return `
+        <div class="product-card ${isActive ? 'active' : ''}" data-select-product="${p.key}">
+          <div class="product-head">
+            <div>
+              <div class="product-title">${esc(p.name)}</div>
+              <div class="product-vendor">${esc(p.vendor)}</div>
+            </div>
+            <div class="product-count">${count}</div>
+          </div>
+          <div class="version-chips">${chips}</div>
+        </div>`;
+    };
 
-      return '<div class="product-card" data-product="' + esc(p.key) + '" style="cursor:pointer;padding:12px;border-radius:8px;' + borderStyle + '">' +
-        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
-          '<div>' +
-            '<div style="font-weight:600;font-size:13px;color:#f8fafc;">' + esc(p.name) + '</div>' +
-            '<div style="font-size:11px;color:#94a3b8;margin-top:2px;">' + esc(p.host) + '</div>' +
-          '</div>' +
-          '<span style="min-width:26px;text-align:center;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;background:' + (cnt > 0 ? '#0284c7' : 'rgba(51,65,85,0.6)') + ';color:#fff;">' + cnt + '</span>' +
-        '</div>' +
-        '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:10px;">' + chips + '</div>' +
-      '</div>';
-    }
+    els.osGrid.innerHTML = PRODUCTS.filter(p => p.group === 'os').map(buildCard).join('');
+    els.appGrid.innerHTML = PRODUCTS.filter(p => p.group === 'app').map(buildCard).join('');
 
-    c.osContainer.style.display = 'grid';
-    c.osContainer.style.gridTemplateColumns = 'repeat(auto-fit, minmax(210px, 1fr))';
-    c.osContainer.style.gap = '10px';
-    c.osContainer.innerHTML = PRODUCT_DEFS.filter(function (p) { return p.group === 'os'; }).map(buildCard).join('');
-
-    c.dbContainer.style.display = 'grid';
-    c.dbContainer.style.gridTemplateColumns = 'repeat(auto-fit, minmax(210px, 1fr))';
-    c.dbContainer.style.gap = '10px';
-    c.dbContainer.innerHTML = PRODUCT_DEFS.filter(function (p) { return p.group === 'db'; }).map(buildCard).join('');
-
-    var cards = qa('.product-card[data-product]');
-    for (var idx = 0; idx < cards.length; idx++) {
-      cards.at(idx).addEventListener('click', function () {
-        var key = this.getAttribute('data-product');
-        state.selectedProduct = (state.selectedProduct === key) ? 'all' : key;
+    document.querySelectorAll('[data-select-product]').forEach(card => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('[data-version]')) return;
+        const pk = card.getAttribute('data-select-product');
+        if (state.product === pk && state.version === 'all') {
+          state.product = 'all';
+        } else {
+          state.product = pk;
+          state.version = 'all';
+        }
         state.page = 1;
         renderProductCards();
         applyFiltersAndRender();
       });
+    });
+
+    document.querySelectorAll('[data-version]').forEach(chip => {
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pk = chip.getAttribute('data-product');
+        const ver = chip.getAttribute('data-version');
+        if (state.product === pk && state.version === ver) {
+          state.version = 'all';
+        } else {
+          state.product = pk;
+          state.version = ver;
+        }
+        state.page = 1;
+        renderProductCards();
+        applyFiltersAndRender();
+      });
+    });
+  }
+
+  function sevRank(sev) {
+    switch (sev) {
+      case 'Critical': return 4;
+      case 'High': return 3;
+      case 'Medium': return 2;
+      case 'Low': return 1;
+      default: return 0;
     }
   }
 
-  function updateKpis(list) {
-    var crit = 0;
-    var high = 0;
-    var med = 0;
-    var low = 0;
-    var unk = 0;
-    var exp = 0;
+  function applyFiltersAndRender() {
+    const q = state.search.trim().toLowerCase();
+    let list = state.allItems.filter(r => {
+      if (state.product !== 'all' && r.ProductKey !== state.product) return false;
+      if (state.category !== 'all' && r.Category !== state.category) return false;
+      if (state.severity !== 'all' && r.NormalizedSeverity !== state.severity) return false;
+      if (state.kevOnly && !(r.IsKev || r.VendorExploited)) return false;
+      if (state.version !== 'all') {
+        const vers = r.Versions || [];
+        const matchVer = vers.some(v => v.toLowerCase().includes(state.version.toLowerCase()));
+        if (!matchVer) return false;
+      }
+      if (q) {
+        const hay = [
+          r.CveId, r.Title, r.Description, r.ComponentOrPackage, r.FixedVersion,
+          r.ProductName, ...(r.Versions || []), ...(r.Advisories || [])
+        ].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
 
-    for (var i = 0; i < list.length; i++) {
-      var it = list.at(i);
-      var s = it.NormalizedSeverity || 'Unknown';
-      if (s === 'Critical') crit++;
-      else if (s === 'High') high++;
-      else if (s === 'Medium') med++;
-      else if (s === 'Low') low++;
-      else unk++;
-      if (it.IsKev || it.VendorExploited) exp++;
+    list.sort((a, b) => {
+      if (state.sortBy === 'cvss') {
+        const diff = (b.CvssScore || 0) - (a.CvssScore || 0);
+        if (diff !== 0) return diff;
+      } else if (state.sortBy === 'severity') {
+        const diff = sevRank(b.NormalizedSeverity) - sevRank(a.NormalizedSeverity);
+        if (diff !== 0) return diff;
+      }
+      const dCmp = (b.PublishedDate || '').localeCompare(a.PublishedDate || '');
+      if (dCmp !== 0) return dCmp;
+      return (b.CvssScore || 0) - (a.CvssScore || 0);
+    });
+
+    state.filteredItems = list;
+    renderKpisAndAnalytics();
+    renderActiveFilterPills();
+    renderTable();
+  }
+
+  function renderKpisAndAnalytics() {
+    const list = state.filteredItems;
+    const counts = { Critical: 0, High: 0, Medium: 0, Low: 0, Unknown: 0 };
+    let kev = 0;
+    for (const r of list) {
+      const s = r.NormalizedSeverity || 'Unknown';
+      counts[s] = (counts[s] || 0) + 1;
+      if (r.IsKev || r.VendorExploited) kev++;
     }
 
-    var mapIds = {
-      '#statTotal, #kpiMatching': list.length,
-      '#statCritical, #kpiCritical': crit,
-      '#statHigh, #kpiHigh': high,
-'#statExploited, #kpiExploited': exp
-};
-Object.keys(mapIds).forEach(function (sel) {
-var el = q(sel);
-if (el) el.textContent = mapIds[sel];
-});
-// Fallback berdasarkan label teks KPI
-var kpiLabels = qa('div, span, p');
-for (var k = 0; k < kpiLabels.length; k++) {
-var label = kpiLabels.at(k).textContent.trim();
-var targetNumEl = kpiLabels.at(k).nextElementSibling;
-if (!targetNumEl) continue;
-if (label === 'Matching CVEs') targetNumEl.textContent = list.length;
-else if (label === 'Critical') targetNumEl.textContent = crit;
-else if (label === 'High / Important') targetNumEl.textContent = high;
-else if (label === 'Actively Exploited') targetNumEl.textContent = exp;
-}
-var distHeader = qa('div, span, h3').find(function (el) {
-return el.textContent.trim().indexOf('Severity Distribution') !== -1;
-});
-if (distHeader && distHeader.parentElement) {
-var legend = q('#customSevLegend');
-if (!legend) {
-legend = document.createElement('div');
-legend.id = 'customSevLegend';
-legend.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:#cbd5e1;margin-top:10px;';
-distHeader.parentElement.appendChild(legend);
-}
-legend.innerHTML =
-'● Critical: ' + crit + '' +
-'● High: ' + high + '' +
-'● Medium: ' + med + '' +
-'● Low: ' + low + '' +
-'● Unknown: ' + unk + '';
-}
-}
-function sevRank(s) {
-if (s === 'Critical') return 4;
-if (s === 'High') return 3;
-if (s === 'Medium') return 2;
-if (s === 'Low') return 1;
-return 0;
-}
-function applyFiltersAndRender() {
-var term = state.search.toLowerCase().trim();
-var filtered = state.allItems.filter(function (item) {
-var pk = mapProductKey(item.ProductKey);
-if (state.selectedProduct !== 'all' && pk !== state.selectedProduct) return false;
-if (state.category !== 'all' && mapCategory(item) !== state.category) return false;
-if (state.severity !== 'all' && String(item.NormalizedSeverity || '').toLowerCase() !== state.severity) return false;
-if (state.kevOnly && !(item.IsKev || item.VendorExploited)) return false;
-if (term) {
-var blob = [
-item.CveId,
-item.ProductName,
-item.ComponentOrPackage,
-item.FixedVersion,
-item.Title,
-item.Description
-].join(' ').toLowerCase();
-if (blob.indexOf(term) === -1) return false;
-}
-return true;
-});
-filtered.sort(function (a, b) {
-if (state.sortBy === 'cvss') {
-return (Number(b.CvssScore) || -1) - (Number(a.CvssScore) || -1);
-}
-if (state.sortBy === 'severity') {
-return sevRank(b.NormalizedSeverity) - sevRank(a.NormalizedSeverity);
-}
-return String(b.PublishedDate || '').localeCompare(String(a.PublishedDate || ''));
-});
-state.filteredItems = filtered;
-updateKpis(filtered);
-renderTable();
-}
-function renderTable() {
-var tbody = q('#cveTbody, #cveTableBody, table tbody');
-if (!tbody) return;
-var total = state.filteredItems.length;
-var totalPages = Math.max(1, Math.ceil(total / state.pageSize));
-if (state.page > totalPages) state.page = totalPages;
-var start = (state.page - 1) * state.pageSize;
-var rows = state.filteredItems.slice(start, start + state.pageSize);
-var pageLabel = q('#paginationInfo, #pageInfo');
-if (!pageLabel) {
-pageLabel = qa('span, div').find(function (el) {
-return el.textContent.trim().indexOf('Showing ') === 0 && el.textContent.indexOf('results') !== -1;
-});
-}
-if (pageLabel) {
-pageLabel.textContent = 'Showing ' + rows.length + ' of ' + total + ' results (Page ' + state.page + ' of ' + totalPages + ')';
-}
-if (!rows.length) {
-tbody.innerHTML = 'No matching CVE records found.';
-return;
-}
-tbody.innerHTML = rows.map(function (item, idx) {
-var sev = item.NormalizedSeverity || 'Unknown';
-var badgeBg = sev === 'Critical' ? '#dc2626' : (sev === 'High' ? '#ea580c' : (sev === 'Medium' ? '#ca8a04' : '#334155'));
-var scoreStr = item.CvssScore != null ? (' · ' + Number(item.CvssScore).toFixed(1)) : '';
-var kevHtml = (item.IsKev || item.VendorExploited)
-? ' KEV'
-: '';
-var verHtml = (item.Versions || []).slice(0, 3).map(function (v) {
-return '' + esc(v) + '';
-}).join('');
-return '' +
-'' + esc(item.CveId) + '' + kevHtml + '' +
-'' + esc(item.Severity || sev) + esc(scoreStr) + '' +
-'' + esc(item.ProductName || item.ProductKey) + '' + verHtml + '' +
-'' + esc(item.ComponentOrPackage || '-') + '' +
-'' + esc(item.FixedVersion || '-') + '' +
-'' + esc(item.PublishedDate || '-') + '' +
-'' + esc(item.Title || item.Description || '-') + '' +
-'';
-}).join('');
-}
-async function fetchInitialData() {
-try {
-setTicker('Syncing live feeds from official vendor endpoints...');
-var res = await fetch('/api/cves');
-if (!res.ok) throw new Error('HTTP ' + res.status);
-var data = await res.json();
-if (data.fatalError) {
-throw new Error(data.fatalError);
-}
-state.sources = Array.isArray(data.sources) ? data.sources : [];
-state.stats = data.stats || {};
-state.allItems = Array.isArray(data.items) ? data.items : [];
-renderSources();
-renderProductCards();
-applyFiltersAndRender();
-var now = new Date().toLocaleTimeString();
-setLiveBadge(true, 'Live Sync Active');
-setTicker('[' + now + '] Live refresh completed across ' + state.sources.length + ' principal vendor websites (' + state.allItems.length + ' CVEs)');
-} catch (err) {
-setLiveBadge(false, 'Sync Error');
-setTicker('Error loading data: ' + err.message);
-}
-}
-function setupAutoSync(seconds) {
-if (autoSyncTimer) clearInterval(autoSyncTimer);
-var sec = Number(seconds);
-if (sec > 0) {
-autoSyncTimer = setInterval(fetchInitialData, sec * 1000);
-}
-}
-function downloadFile(filename, mime, content) {
-var blob = new Blob([content], { type: mime });
-var url = URL.createObjectURL(blob);
-var a = document.createElement('a');
-a.href = url;
-a.download = filename;
-a.click();
-URL.revokeObjectURL(url);
-}
-function exportJson() {
-downloadFile('cve-monitor-' + new Date().toISOString().slice(0, 10) + '.json', 'application/json', JSON.stringify(state.filteredItems, null, 2));
-}
-function exportCsv() {
-var cols = ['CveId', 'ProductName', 'Severity', 'CvssScore', 'ComponentOrPackage', 'FixedVersion', 'PublishedDate', 'IsKev', 'Title', 'SourceUrl'];
-var lines = [cols.join(',')];
-for (var i = 0; i < state.filteredItems.length; i++) {
-var item = state.filteredItems.at(i);
-lines.push(cols.map(function (c) {
-return '"' + String(item[c] == null ? '' : item[c]).split('"').join('""') + '"';
-}).join(','));
-}
-downloadFile('cve-monitor-' + new Date().toISOString().slice(0, 10) + '.csv', 'text/csv;charset=utf-8;', lines.join('\n'));
-}
-function bindControls() {
-// Search input
-var searchInput = q('input[type="search"], input[placeholder*="Search CVE"]');
-if (searchInput) {
-searchInput.addEventListener('input', function () {
-state.search = this.value;
-state.page = 1;
-applyFiltersAndRender();
-});
-}
-// Dropdowns (Auto-Sync, Category, Severity, Sort)
-var selects = qa('select');
-for (var s = 0; s < selects.length; s++) {
-(function (sel) {
-var optText = Array.from(sel.options).map(function (o) { return o.text.toLowerCase(); }).join('|');
-sel.addEventListener('change', function () {
-var v = this.value.toLowerCase();
-if (optText.indexOf('5 min') !== -1 || optText.indexOf('manual') !== -1) {
-setupAutoSync(this.value);
-} else if (optText.indexOf('all categories') !== -1) {
-if (v.indexOf('operat') !== -1 || v === 'os') state.category = 'os';
-else if (v.indexOf('data') !== -1) state.category = 'database';
-else if (v.indexOf('mid') !== -1) state.category = 'middleware';
-else if (v.indexOf('run') !== -1 || v.indexOf('java') !== -1) state.category = 'runtime';
-else state.category = 'all';
-state.page = 1;
-applyFiltersAndRender();
-} else if (optText.indexOf('all severities') !== -1) {
-if (v.indexOf('crit') !== -1) state.severity = 'critical';
-else if (v.indexOf('high') !== -1 || v.indexOf('imp') !== -1) state.severity = 'high';
-else if (v.indexOf('med') !== -1 || v.indexOf('mod') !== -1) state.severity = 'medium';
-else if (v.indexOf('low') !== -1) state.severity = 'low';
-else state.severity = 'all';
-state.page = 1;
-applyFiltersAndRender();
-} else if (optText.indexOf('newest') !== -1) {
-if (v.indexOf('cvss') !== -1) state.sortBy = 'cvss';
-else if (v.indexOf('sev') !== -1) state.sortBy = 'severity';
-else state.sortBy = 'newest';
-applyFiltersAndRender();
-}
-});
-})(selects.at(s));
-}
-// KEV checkbox
-var kevCb = q('input[type="checkbox"]');
-if (kevCb) {
-kevCb.addEventListener('change', function () {
-state.kevOnly = this.checked;
-state.page = 1;
-applyFiltersAndRender();
-});
-}
-// Buttons (Sync All Feeds, Export CSV, Export JSON, Show All Products, Clear Filters, Previous, Next)
-var buttons = qa('button, a');
-for (var b = 0; b < buttons.length; b++) {
-(function (btn) {
-var label = btn.textContent.trim().toLowerCase();
-if (label === 'sync all feeds') {
-btn.addEventListener('click', fetchInitialData);
-} else if (label === 'export csv') {
-btn.addEventListener('click', exportCsv);
-} else if (label === 'export json') {
-btn.addEventListener('click', exportJson);
-} else if (label === 'show all products') {
-btn.addEventListener('click', function () {
-state.selectedProduct = 'all';
-state.page = 1;
-renderProductCards();
-applyFiltersAndRender();
-});
-} else if (label === 'clear filters') {
-btn.addEventListener('click', function () {
-state.selectedProduct = 'all';
-state.search = '';
-state.category = 'all';
-state.severity = 'all';
-state.kevOnly = false;
-state.page = 1;
-if (searchInput) searchInput.value = '';
-if (kevCb) kevCb.checked = false;
-qa('select').forEach(function (el) {
-if (el.options.length > 0 && el.options.at(0).text.toLowerCase().indexOf('all') === 0) {
-el.selectedIndex = 0;
-}
-});
-renderProductCards();
-applyFiltersAndRender();
-});
-} else if (label === 'previous') {
-btn.addEventListener('click', function () {
-if (state.page > 1) {
-state.page--;
-renderTable();
-}
-});
-} else if (label === 'next') {
-btn.addEventListener('click', function () {
-var maxP = Math.max(1, Math.ceil(state.filteredItems.length / state.pageSize));
-if (state.page < maxP) {
-state.page++;
-renderTable();
-}
-});
-}
-})(buttons.at(b));
-}
-}
-document.addEventListener('DOMContentLoaded', function () {
-renderProductCards();
-bindControls();
-fetchInitialData();
-setupAutoSync(300);
-});
+    els.kpiTotal.textContent = list.length.toLocaleString();
+    els.kpiCritical.textContent = counts.Critical.toLocaleString();
+    els.kpiHigh.textContent = counts.High.toLocaleString();
+    els.kpiKev.textContent = kev.toLocaleString();
+
+    const prodObj = PRODUCTS.find(p => p.key === state.product);
+    els.kpiScope.textContent = prodObj
+      ? (state.version !== 'all' ? `${prodObj.name} (${state.version})` : prodObj.name)
+      : 'Across all 8 monitored targets';
+
+    const total = Math.max(1, list.length);
+    const order = ['Critical', 'High', 'Medium', 'Low', 'Unknown'];
+    els.severityBar.innerHTML = order.map(k => {
+      const pct = (counts[k] / total) * 100;
+      return pct > 0 ? `<div class="sev-seg seg-${k}" style="width:${pct.toFixed(2)}%" title="${k}: ${counts[k]}"></div>` : '';
+    }).join('');
+
+    const colors = { Critical: '#ef4444', High: '#f97316', Medium: '#eab308', Low: '#22c55e', Unknown: '#64748b' };
+    els.severityLegend.innerHTML = order.map(k => `
+      <span class="legend-item">
+        <span class="legend-dot" style="background:${colors[k]}"></span>
+        <span>${k}: <strong>${counts[k]}</strong></span>
+      </span>`).join('');
+  }
+
+  function renderActiveFilterPills() {
+    const pills = [];
+    if (state.product !== 'all') pills.push({ label: 'Product: ' + state.product, clear: () => { state.product = 'all'; state.version = 'all'; } });
+    if (state.version !== 'all') pills.push({ label: 'Version: ' + state.version, clear: () => { state.version = 'all'; } });
+    if (state.category !== 'all') pills.push({ label: 'Category: ' + state.category, clear: () => { state.category = 'all'; els.filterCategory.value = 'all'; } });
+    if (state.severity !== 'all') pills.push({ label: 'Severity: ' + state.severity, clear: () => { state.severity = 'all'; els.filterSeverity.value = 'all'; } });
+    if (state.kevOnly) pills.push({ label: 'Exploited / KEV Only', clear: () => { state.kevOnly = false; els.filterKev.checked = false; } });
+    if (state.search.trim()) pills.push({ label: `Search: "${state.search.trim()}"`, clear: () => { state.search = ''; els.searchInput.value = ''; } });
+
+    els.activeFilters.innerHTML = pills.map((p, i) => `
+      <span class="filter-pill">${esc(p.label)} <button data-pill="${i}" aria-label="Remove filter">&times;</button></span>
+    `).join('');
+
+    els.activeFilters.querySelectorAll('[data-pill]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        pills[Number(btn.getAttribute('data-pill'))].clear();
+        state.page = 1;
+        renderProductCards();
+        applyFiltersAndRender();
+      });
+    });
+  }
+
+  function renderTable() {
+    const total = state.filteredItems.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+    if (state.page > totalPages) state.page = totalPages;
+
+    const start = (state.page - 1) * state.pageSize;
+    const pageRows = state.filteredItems.slice(start, start + state.pageSize);
+
+    if (pageRows.length === 0) {
+      els.cveTableBody.innerHTML = `<tr><td colspan="7" class="empty-state">No CVEs match your current filters.</td></tr>`;
+    } else {
+      els.cveTableBody.innerHTML = pageRows.map((r, idx) => {
+        const sev = r.NormalizedSeverity || 'Unknown';
+        const scoreStr = r.CvssScore != null ? Number(r.CvssScore).toFixed(1) : '—';
+        const vers = (r.Versions || []).slice(0, 4).map(v => `<span class="mini-tag">${esc(v)}</span>`).join('');
+        const moreVers = (r.Versions || []).length > 4 ? `<span class="mini-tag">+${r.Versions.length - 4}</span>` : '';
+        const kevHtml = (r.IsKev || r.VendorExploited)
+          ? `<div><span class="kev-tag">${r.IsKev ? 'CISA KEV' : 'EXPLOITED'}</span></div>` : '';
+        return `
+          <tr data-row-idx="${start + idx}">
+            <td class="cve-id-cell">${esc(r.CveId)}${kevHtml}</td>
+            <td><span class="sev-badge sev-${esc(sev)}">${esc(r.Severity || sev)} · ${scoreStr}</span></td>
+            <td>
+              <div><strong>${esc(r.ProductName)}</strong></div>
+              <div class="tag-list">${vers}${moreVers}</div>
+            </td>
+            <td>${esc(r.ComponentOrPackage || '—')}</td>
+            <td>
+              <div>${esc(r.FixedVersion || '—')}</div>
+              <div class="muted">${esc((r.Advisories || []).slice(0, 2).join(', '))}</div>
+            </td>
+            <td style="white-space:nowrap">${esc(r.PublishedDate || '—')}</td>
+            <td><div class="summary-cell">${esc(r.Title || r.Description)}</div></td>
+          </tr>`;
+      }).join('');
+
+      els.cveTableBody.querySelectorAll('tr[data-row-idx]').forEach(tr => {
+        tr.addEventListener('click', () => {
+          const item = state.filteredItems[Number(tr.getAttribute('data-row-idx'))];
+          if (item) openDrawer(item);
+        });
+      });
+    }
+
+    const from = total === 0 ? 0 : start + 1;
+    const to = Math.min(total, start + state.pageSize);
+    els.paginationInfo.textContent = `Showing ${from}–${to} of ${total.toLocaleString()} CVEs (Page ${state.page} of ${totalPages})`;
+    els.btnPrevPage.disabled = state.page <= 1;
+    els.btnNextPage.disabled = state.page >= totalPages;
+  }
+
+  async function openDrawer(item) {
+    const sev = item.NormalizedSeverity || 'Unknown';
+    els.drawerCveId.textContent = item.CveId;
+    els.drawerBadges.innerHTML = `
+      <span class="sev-badge sev-${esc(sev)}">${esc(item.Severity || sev)} ${item.CvssScore != null ? '(' + item.CvssScore + ')' : ''}</span>
+      <span class="mini-tag">${esc(item.ProductName)}</span>
+      ${item.IsKev ? '<span class="kev-tag">CISA KEV</span>' : ''}
+      ${item.VendorExploited ? '<span class="kev-tag">VENDOR EXPLOITED</span>' : ''}
+    `;
+
+    const kevBox = (item.IsKev || item.VendorExploited) ? `
+      <div class="kev-alert">
+        <strong>Active Exploitation Alert</strong>
+        <div>${item.IsKev ? 'Listed in CISA Known Exploited Vulnerabilities (KEV).' : 'Flagged as actively exploited by vendor.'}</div>
+        ${item.KevDueDate ? `<div>Due Date: <strong>${esc(item.KevDueDate)}</strong></div>` : ''}
+        ${item.KevNotes ? `<div style="margin-top:4px">${esc(item.KevNotes)}</div>` : ''}
+      </div>` : '';
+
+    els.drawerBody.innerHTML = `
+      ${kevBox}
+      <div class="drawer-section">
+        <h3>Official Vendor Summary</h3>
+        <div>${esc(item.Description || item.Title)}</div>
+      </div>
+
+      <div class="drawer-section">
+        <h3>Metadata &amp; Remediation</h3>
+        <div class="kv-grid">
+          <div class="kv-key">Principal Source</div><div><a href="${esc(item.SourceUrl)}" target="_blank" rel="noopener" style="color:var(--accent)">${esc(item.SourceName)}</a></div>
+          <div class="kv-key">Affected Versions</div><div>${esc((item.Versions || []).join(', ') || '—')}</div>
+          <div class="kv-key">Component / Pkg</div><div>${esc(item.ComponentOrPackage || '—')}</div>
+          <div class="kv-key">Fix / Advisory</div><div>${esc(item.FixedVersion || '—')}</div>
+          <div class="kv-key">Advisories</div><div>${esc((item.Advisories || []).join(', ') || '—')}</div>
+          <div class="kv-key">CVSS Vector</div><div style="font-family:var(--mono);font-size:12px">${esc(item.CvssVector || '—')}</div>
+          <div class="kv-key">Published</div><div>${esc(item.PublishedDate || '—')}</div>
+        </div>
+      </div>
+
+      <div class="drawer-section" id="nvdEnrichSection">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h3 style="margin:0">Live NVD 2.0 Cross-Reference</h3>
+          <button class="mini-sync" id="btnEnrichNvd">Fetch NVD Details</button>
+        </div>
+        <div id="nvdEnrichBody" class="muted" style="margin-top:8px">Click "Fetch NVD Details" to query NIST NVD 2.0 live for CWEs and official references.</div>
+      </div>
+    `;
+
+    document.getElementById('btnEnrichNvd').addEventListener('click', async () => {
+      const box = document.getElementById('nvdEnrichBody');
+      box.textContent = 'Querying services.nvd.nist.gov...';
+      try {
+        const res = await fetch('/api/cve/' + encodeURIComponent(item.CveId));
+        const data = await res.json();
+        if (data.nvdError) {
+          box.textContent = 'NVD lookup note: ' + data.nvdError;
+          return;
+        }
+        const refs = (data.references || []).map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a></li>`).join('');
+        box.innerHTML = `
+          <div class="kv-grid">
+            <div class="kv-key">NVD Status</div><div>${esc(data.nvdStatus || '—')}</div>
+            <div class="kv-key">CWE(s)</div><div>${esc((data.cwes || []).join(', ') || '—')}</div>
+            <div class="kv-key">Last Modified</div><div>${esc(data.nvdLastModified || '—')}</div>
+          </div>
+          ${refs ? `<ul class="ref-list">${refs}</ul>` : ''}`;
+      } catch (e) {
+        box.textContent = 'Lookup failed: ' + e.message;
+      }
+    });
+
+    els.drawerBackdrop.classList.add('open');
+    els.detailDrawer.classList.add('open');
+  }
+
+  function closeDrawer() {
+    els.drawerBackdrop.classList.remove('open');
+    els.detailDrawer.classList.remove('open');
+  }
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function exportCsv() {
+    const headers = ['CVE', 'Product', 'Versions', 'Severity', 'CVSS', 'Component', 'Fix', 'Published', 'KEV', 'SourceUrl', 'Title'];
+    const csvCell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const rows = state.filteredItems.map(r => [
+      r.CveId, r.ProductName, (r.Versions || []).join('; '), r.NormalizedSeverity,
+      r.CvssScore ?? '', r.ComponentOrPackage, r.FixedVersion, r.PublishedDate,
+      (r.IsKev || r.VendorExploited) ? 'YES' : 'NO', r.SourceUrl, r.Title
+    ].map(csvCell).join(','));
+    downloadFile(`cve-export-${new Date().toISOString().slice(0,10)}.csv`, [headers.join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
+  }
+
+  // Event Wiring
+  document.getElementById('btnSyncAll').addEventListener('click', async () => {
+    setTicker('Manual sync started across all official principal websites...');
+    await fetch('/api/refresh');
+  });
+
+  document.getElementById('btnResetProduct').addEventListener('click', () => {
+    state.product = 'all';
+    state.version = 'all';
+    state.page = 1;
+    renderProductCards();
+    applyFiltersAndRender();
+  });
+
+  document.getElementById('btnClearFilters').addEventListener('click', () => {
+    state.product = 'all';
+    state.version = 'all';
+    state.category = 'all';
+    state.severity = 'all';
+    state.kevOnly = false;
+    state.search = '';
+    state.page = 1;
+    els.filterCategory.value = 'all';
+    els.filterSeverity.value = 'all';
+    els.filterKev.checked = false;
+    els.searchInput.value = '';
+    renderProductCards();
+    applyFiltersAndRender();
+  });
+
+  els.refreshInterval.addEventListener('change', async () => {
+    const sec = els.refreshInterval.value;
+    await fetch('/api/refresh?interval=' + encodeURIComponent(sec));
+    setTicker(sec === '0' ? 'Auto-sync disabled (manual mode)' : `Auto-sync interval updated to ${sec}s`);
+  });
+
+  els.searchInput.addEventListener('input', () => {
+    state.search = els.searchInput.value;
+    state.page = 1;
+    applyFiltersAndRender();
+  });
+  els.filterCategory.addEventListener('change', () => {
+    state.category = els.filterCategory.value;
+    state.page = 1;
+    applyFiltersAndRender();
+  });
+  els.filterSeverity.addEventListener('change', () => {
+    state.severity = els.filterSeverity.value;
+    state.page = 1;
+    applyFiltersAndRender();
+  });
+  els.sortSelect.addEventListener('change', () => {
+    state.sortBy = els.sortSelect.value;
+    state.page = 1;
+    applyFiltersAndRender();
+  });
+  els.filterKev.addEventListener('change', () => {
+    state.kevOnly = els.filterKev.checked;
+    state.page = 1;
+    applyFiltersAndRender();
+  });
+
+  els.btnPrevPage.addEventListener('click', () => { if (state.page > 1) { state.page--; renderTable(); } });
+  els.btnNextPage.addEventListener('click', () => { state.page++; renderTable(); });
+  document.getElementById('btnCloseDrawer').addEventListener('click', closeDrawer);
+  els.drawerBackdrop.addEventListener('click', closeDrawer);
+  document.getElementById('btnExportCsv').addEventListener('click', exportCsv);
+  document.getElementById('btnExportJson').addEventListener('click', () => {
+    downloadFile(`cve-export-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(state.filteredItems, null, 2), 'application/json');
+  });
+
+  fetchInitialData();
+  connectSse();
 })();
