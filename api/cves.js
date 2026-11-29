@@ -1,51 +1,42 @@
-/**
- * Standalone CVE Auto-Fetcher (Direct Public Vendor URLs)
- * Mengambil langsung dari API publik tanpa server lokal
- */
-const CVE_SOURCES = {
-  redhat: 'https://redhat.com',
-  cisaKev: 'https://cisa.gov',
-  msrc: 'https://microsoft.com',
-  oracleCsaf: 'https://oracle.com'
-};
+// Ganti fungsi loadData() / fetchCves() di file JS web Anda dengan kode ini:
+async function loadCveDataDirectly() {
+  const statusEl = document.querySelector('[class*="status"]') || console;
 
-export async function fetchAllCves() {
-  // 1. Ambil CISA KEV terlebih dahulu untuk mapping status eksploitasi
-  const kevRes = await fetch(CVE_SOURCES.cisaKev);
-  const kevJson = await kevRes.json();
-  const kevMap = new Map(
-    (kevJson.vulnerabilities || []).map(v => [v.cveID, v])
-  );
+  try {
+    // 1. Ambil CISA KEV & Red Hat Security Data API (keduanya native JSON + support CORS)
+    const [kevRes, rhRes] = await Promise.all([
+      fetch('https://cisa.gov'),
+      fetch('https://redhat.com')
+    ]);
 
-  // 2. Ambil daftar CVE terbaru dari Red Hat Security Data API
-  const rhRes = await fetch(CVE_SOURCES.redhat);
-  const rhList = await rhRes.json();
+    // Validasi bahwa respons benar-benar JSON (mencegah error line 1 column 1)
+    if (!kevRes.ok || !rhRes.ok) {
+      throw new Error(`HTTP Error: KEV=${kevRes.status}, RedHat=${rhRes.status}`);
+    }
 
-  // 3. Gabungkan dan normalisasi ke format JSON standar
-  const records = rhList.map(item => {
-    const kevInfo = kevMap.get(item.CVE);
-    return {
-      cveId: item.CVE,
-      source: 'redhat',
-      severity: item.severity || 'Unknown',
-      cvssScore: item.cvss3_score ? Number(item.cvss3_score) : null,
-      publishedDate: item.public_date,
-      isKev: Boolean(kevInfo),
-      kevDueDate: kevInfo ? kevInfo.dueDate : null,
-      summary: item.bugzilla_description || '',
-      url: item.resource_url || `https://redhat.com{item.CVE}`
-    };
-  });
+    const kevData = await kevRes.json();
+    const rhData = await rhRes.json();
 
-  return {
-    fetchedAtUtc: new Date().toISOString(),
-    total: records.length,
-    kevCount: records.filter(r => r.isKev).length,
-    records
-  };
+    const kevSet = new Set((kevData.vulnerabilities || []).map(v => v.cveID));
+
+    // 2. Normalisasi ke format yang dibaca oleh tabel dashboard Anda
+    const items = rhData.map(item => ({
+      CveId: item.CVE,
+      ProductKey: 'rhel',
+      NormalizedSeverity: item.severity === 'important' ? 'High' :
+                          item.severity === 'critical' ? 'Critical' :
+                          item.severity === 'moderate' ? 'Medium' : 'Low',
+      CvssScore: item.cvss3_score ? parseFloat(item.cvss3_score) : null,
+      PublishedDate: (item.public_date || '').split('T')[0],
+      IsKev: kevSet.has(item.CVE),
+      ComponentOrPackage: (item.affected_packages || [])[0] || 'RHEL / OpenJDK',
+      Title: item.bugzilla_description || item.CVE,
+      AdvisoryUrl: item.resource_url
+    }));
+
+    return items;
+  } catch (err) {
+    console.error('Gagal memuat feed JSON:', err);
+    throw err;
+  }
 }
-
-// --- Contoh Pemanggilan ---
-fetchAllCves()
-  .then(result => console.log(JSON.stringify(result, null, 2)))
-  .catch(err => console.error('Gagal mengambil CVE:', err));
