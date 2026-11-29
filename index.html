@@ -190,8 +190,14 @@
   </div>
 
   <!-- Slide-over Detail Drawer -->
-<div class="drawer-backdrop hidden" id="drawerBackdrop" hidden></div>
-<aside class="detail-drawer hidden" id="detailDrawer" aria-hidden="true" hidden>
+<style>
+  #drawerBackdrop.hidden,
+  #detailDrawer.hidden {
+    display: none !important;
+  }
+</style>
+<div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+<aside class="detail-drawer hidden" id="detailDrawer" aria-hidden="true"></aside>
     <div class="drawer-header">
       <div>
         <div class="drawer-badges" id="drawerBadges"></div>
