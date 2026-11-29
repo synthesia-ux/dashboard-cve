@@ -8,7 +8,10 @@ export default async function handler(req, res) {
 
     const items = (data.vulnerabilities || []).map(v => {
 
-      const metrics = v.cve.metrics?.cvssMetricV31?.[0];
+      const metrics =
+  v.cve.metrics?.cvssMetricV31?.[0] ||
+  v.cve.metrics?.cvssMetricV30?.[0] ||
+  v.cve.metrics?.cvssMetricV2?.[0];
 
       return {
   Id: v.cve.id,
@@ -18,8 +21,10 @@ export default async function handler(req, res) {
 
   Description: v.cve.descriptions?.[0]?.value || "",
 
-  NormalizedSeverity:
-    metrics?.cvssData?.baseSeverity || "Unknown",
+ NormalizedSeverity:
+  metrics?.cvssData?.baseSeverity ||
+  metrics?.baseSeverity ||
+  "Unknown",
 
   CvssScore:
     metrics?.cvssData?.baseScore || 0,
@@ -47,13 +52,25 @@ export default async function handler(req, res) {
 };
     });
 
-    res.status(200).json({
-      count: items.length,
-      stats: {
-        total: items.length
-      },
-      items
-    });
+   const critical = items.filter(x => x.NormalizedSeverity === "CRITICAL").length;
+const high = items.filter(x => x.NormalizedSeverity === "HIGH").length;
+const medium = items.filter(x => x.NormalizedSeverity === "MEDIUM").length;
+const low = items.filter(x => x.NormalizedSeverity === "LOW").length;
+
+res.status(200).json({
+  count: items.length,
+  stats: {
+    total: items.length,
+    bySeverity: {
+      Critical: critical,
+      High: high,
+      Medium: medium,
+      Low: low,
+      Unknown: items.length - critical - high - medium - low
+    }
+  },
+  items
+});
 
   } catch (err) {
 
