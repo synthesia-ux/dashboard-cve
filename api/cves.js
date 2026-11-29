@@ -151,6 +151,7 @@ module.exports = async function handler(req, res) {
     var sources = [];
     var kevMap = new Map();
 
+    var currentYear = new Date().getUTCFullYear();
     var after60 = new Date(Date.now() - 60 * 86400 * 1000).toISOString().slice(0, 10);
     var urls = {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
