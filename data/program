@@ -1,0 +1,618 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace CveMonitor
+{
+    internal static class Program
+    {
+        private static readonly object StoreLock = new object();
+        private static readonly Dictionary<string, List<CveRecord>> RecordsBySource = new Dictionary<string, List<CveRecord>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, SourceStatus> SourceStatuses = new Dictionary<string, SourceStatus>(StringComparer.OrdinalIgnoreCase);
+        private static Dictionary<string, Tuple<string, string>> _kevMap = new Dictionary<string, Tuple<string, string>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<Guid, StreamWriter> SseClients = new ConcurrentDictionary<Guid, StreamWriter>();
+        private static readonly HashSet<string> KnownCveIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private static string _webRoot;
+        private static string _cachePath;
+        private static int _refreshIntervalSeconds = 300;
+        private static int _lookbackDays = 60;
+        private static int _isSyncingAll = 0;
+
+        static int Main(string[] args)
+        {
+            int port = 8765;
+            bool runOnce = false;
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string projectRoot = Directory.GetParent(baseDir.TrimEnd('\\')) != null &&
+                                 File.Exists(Path.Combine(Directory.GetParent(baseDir.TrimEnd('\\')).FullName, "web", "index.html"))
+                ? Directory.GetParent(baseDir.TrimEnd('\\')).FullName
+                : Environment.CurrentDirectory;
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--port" && i + 1 < args.Length) int.TryParse(args[++i], out port);
+                else if (args[i] == "--web" && i + 1 < args.Length) projectRoot = args[++i];
+                else if (args[i] == "--interval" && i + 1 < args.Length) int.TryParse(args[++i], out _refreshIntervalSeconds);
+                else if (args[i] == "--once") runOnce = true;
+            }
+
+            _webRoot = Path.Combine(projectRoot, "web");
+            string dataDir = Path.Combine(projectRoot, "data");
+            Directory.CreateDirectory(dataDir);
+            _cachePath = Path.Combine(dataDir, "cache.json");
+
+            InitSources();
+            LoadCache();
+
+            if (runOnce)
+            {
+                Console.WriteLine("Running single live collection pass...");
+                RefreshAllSync(true);
+                PrintSummary();
+                return 0;
+            }
+
+            // Start HTTP listener
+            var listener = new HttpListener();
+            string prefix = "http://127.0.0.1:" + port + "/";
+            listener.Prefixes.Add(prefix);
+            listener.Start();
+
+            Console.WriteLine("Principal CVE Monitor Server listening on " + prefix);
+            Console.WriteLine("Web root: " + _webRoot);
+
+            // Background initial sync + periodic refresh loop
+            Task.Run(() =>
+            {
+                RefreshAllSync(false);
+                while (true)
+                {
+                    int waitSec = Math.Max(30, _refreshIntervalSeconds);
+                    for (int s = 0; s < waitSec; s++)
+                        Thread.Sleep(1000);
+                    if (_refreshIntervalSeconds > 0)
+                        RefreshAllSync(false);
+                }
+            });
+
+            // Accept incoming HTTP requests concurrently
+            while (true)
+            {
+                try
+                {
+                    var ctx = listener.GetContext();
+                    ThreadPool.QueueUserWorkItem(_ => HandleRequest(ctx));
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("Listener error: " + ex.Message);
+                }
+            }
+        }
+
+        private static void InitSources()
+        {
+            var defs = new[]
+            {
+                new SourceStatus {
+                    SourceId = "redhat",
+                    Name = "Red Hat Security Data API",
+                    VendorUrl = "https://access.redhat.com/security/security-updates/cve",
+                    FeedUrl = "https://access.redhat.com/hydra/rest/securitydata/cve.json",
+                    CoveredProducts = new List<string> { "RHEL 7", "RHEL 8", "RHEL 9", "RHEL 10", "OpenJDK" }
+                },
+                new SourceStatus {
+                    SourceId = "msrc",
+                    Name = "Microsoft MSRC CVRF v3.0",
+                    VendorUrl = "https://msrc.microsoft.com/update-guide/",
+                    FeedUrl = "https://api.msrc.microsoft.com/cvrf/v3.0/updates",
+                    CoveredProducts = new List<string> { "Windows Server 2016", "2019", "2022", "2025" }
+                },
+                new SourceStatus {
+                    SourceId = "oracle-csaf",
+                    Name = "Oracle Security Alerts (CSAF)",
+                    VendorUrl = "https://www.oracle.com/security-alerts/",
+                    FeedUrl = "https://www.oracle.com/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml",
+                    CoveredProducts = new List<string> { "Solaris 11.4", "Oracle Database", "WebLogic", "Java / JDK" }
+                },
+                new SourceStatus {
+                    SourceId = "oracle-linux",
+                    Name = "Oracle Linux OVAL",
+                    VendorUrl = "https://linux.oracle.com/security/",
+                    FeedUrl = "https://linux.oracle.com/security/oval/com.oracle.elsa-" + DateTime.UtcNow.Year + ".xml.bz2",
+                    CoveredProducts = new List<string> { "Oracle Linux 8", "Oracle Linux 9" }
+                },
+                new SourceStatus {
+                    SourceId = "postgresql",
+                    Name = "PostgreSQL Security",
+                    VendorUrl = "https://www.postgresql.org/support/security/",
+                    FeedUrl = "https://www.postgresql.org/support/security/",
+                    CoveredProducts = new List<string> { "PostgreSQL" }
+                },
+                new SourceStatus {
+                    SourceId = "cisa-kev",
+                    Name = "CISA KEV Catalog",
+                    VendorUrl = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+                    FeedUrl = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+                    CoveredProducts = new List<string> { "Active Exploitation Feed" }
+                }
+            };
+
+            lock (StoreLock)
+            {
+                foreach (var d in defs)
+                {
+                    SourceStatuses[d.SourceId] = d;
+                    RecordsBySource[d.SourceId] = new List<CveRecord>();
+                }
+            }
+        }
+
+        private static void RefreshAllSync(bool verbose)
+        {
+            if (Interlocked.CompareExchange(ref _isSyncingAll, 1, 0) != 0)
+                return;
+
+            try
+            {
+                BroadcastSse("sync_start", new { timestamp = DateTime.UtcNow.ToString("o") });
+
+                // Fetch KEV first so all products are tagged immediately
+                SyncSingleSource("cisa-kev", verbose);
+
+                var tasks = new[]
+                {
+                    Task.Run(() => SyncSingleSource("redhat", verbose)),
+                    Task.Run(() => SyncSingleSource("msrc", verbose)),
+                    Task.Run(() => SyncSingleSource("oracle-csaf", verbose)),
+                    Task.Run(() => SyncSingleSource("oracle-linux", verbose)),
+                    Task.Run(() => SyncSingleSource("postgresql", verbose))
+                };
+                Task.WaitAll(tasks);
+
+                ApplyKevEnrichment();
+                SaveCache();
+                BroadcastSse("sync_complete", new { timestamp = DateTime.UtcNow.ToString("o"), stats = BuildStats() });
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _isSyncingAll, 0);
+            }
+        }
+
+        private static void SyncSingleSource(string sourceId, bool verbose)
+        {
+            SourceStatus st;
+            lock (StoreLock)
+            {
+                if (!SourceStatuses.TryGetValue(sourceId, out st)) return;
+                st.Status = "syncing";
+                st.Message = "Fetching from official vendor feed...";
+            }
+            BroadcastSse("source_status", st);
+
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                int count = 0;
+                if (sourceId == "cisa-kev")
+                {
+                    var kev = Collectors.FetchCisaKev();
+                    lock (StoreLock) { _kevMap = kev; }
+                    count = kev.Count;
+                }
+                else
+                {
+                    List<CveRecord> recs;
+                    switch (sourceId)
+                    {
+                        case "redhat": recs = Collectors.FetchRedHat(_lookbackDays); break;
+                        case "msrc": recs = Collectors.FetchMsrc(2); break;
+                        case "oracle-csaf": recs = Collectors.FetchOracleCsaf(); break;
+                        case "oracle-linux": recs = Collectors.FetchOracleLinux(250); break;
+                        case "postgresql": recs = Collectors.FetchPostgreSql(); break;
+                        default: recs = new List<CveRecord>(); break;
+                    }
+
+                    int newlyDiscovered = 0;
+                    lock (StoreLock)
+                    {
+                        RecordsBySource[sourceId] = recs;
+                        foreach (var r in recs)
+                        {
+                            if (KnownCveIds.Add(r.Id))
+                                newlyDiscovered++;
+                        }
+                    }
+                    count = recs.Count;
+
+                    if (newlyDiscovered > 0)
+                        BroadcastSse("new_cves", new { sourceId = sourceId, count = newlyDiscovered });
+                }
+
+                sw.Stop();
+                lock (StoreLock)
+                {
+                    st.Status = "ok";
+                    st.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                    st.LatencyMs = sw.ElapsedMilliseconds;
+                    st.RecordCount = count;
+                    st.Message = "Synced " + count + " records in " + sw.ElapsedMilliseconds + " ms";
+                }
+                if (verbose) Console.WriteLine("[" + sourceId + "] OK: " + count + " records (" + sw.ElapsedMilliseconds + " ms)");
+            }
+            catch (Exception ex)
+            {
+                sw.Stop();
+                lock (StoreLock)
+                {
+                    st.Status = "error";
+                    st.LatencyMs = sw.ElapsedMilliseconds;
+                    st.Message = ex.Message;
+                }
+                Console.Error.WriteLine("[" + sourceId + "] ERROR: " + ex.Message);
+            }
+
+            if (sourceId != "cisa-kev")
+                ApplyKevEnrichment();
+
+            BroadcastSse("source_status", st);
+        }
+
+        private static void ApplyKevEnrichment()
+        {
+            lock (StoreLock)
+            {
+                foreach (var kvp in RecordsBySource)
+                {
+                    foreach (var r in kvp.Value)
+                    {
+                        Tuple<string, string> kevInfo;
+                        if (_kevMap.TryGetValue(r.CveId, out kevInfo))
+                        {
+                            r.IsKev = true;
+                            r.KevDueDate = kevInfo.Item1;
+                            r.KevNotes = kevInfo.Item2;
+                        }
+                    }
+                }
+            }
+        }
+
+        private static List<CveRecord> GetAllRecordsSnapshot()
+        {
+            lock (StoreLock)
+            {
+                var all = new List<CveRecord>();
+                foreach (var kvp in RecordsBySource)
+                    all.AddRange(kvp.Value);
+                return all;
+            }
+        }
+
+        private static Dictionary<string, object> BuildStats()
+        {
+            var all = GetAllRecordsSnapshot();
+            var byProduct = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var bySeverity = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "Critical", 0 }, { "High", 0 }, { "Medium", 0 }, { "Low", 0 }, { "Unknown", 0 }
+            };
+            int kevCount = 0;
+
+            foreach (var r in all)
+            {
+                byProduct[r.ProductKey] = (byProduct.ContainsKey(r.ProductKey) ? byProduct[r.ProductKey] : 0) + 1;
+                string sev = string.IsNullOrEmpty(r.NormalizedSeverity) ? "Unknown" : r.NormalizedSeverity;
+                bySeverity[sev] = (bySeverity.ContainsKey(sev) ? bySeverity[sev] : 0) + 1;
+                if (r.IsKev || r.VendorExploited) kevCount++;
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "total", all.Count },
+                { "kevOrExploited", kevCount },
+                { "byProduct", byProduct },
+                { "bySeverity", bySeverity },
+                { "serverTimeUtc", DateTime.UtcNow.ToString("o") },
+                { "refreshIntervalSeconds", _refreshIntervalSeconds }
+            };
+        }
+
+        private static void HandleRequest(HttpListenerContext ctx)
+        {
+            string path = ctx.Request.Url.AbsolutePath;
+            string method = ctx.Request.HttpMethod;
+
+            try
+            {
+                ctx.Response.Headers.Add("Cache-Control", "no-store");
+
+                if (path == "/api/events")
+                {
+                    HandleSse(ctx);
+                    return;
+                }
+
+                if (path == "/api/health")
+                {
+                    WriteJson(ctx, 200, new
+                    {
+                        status = "ok",
+                        serverTimeUtc = DateTime.UtcNow.ToString("o"),
+                        stats = BuildStats()
+                    });
+                    return;
+                }
+
+                if (path == "/api/sources")
+                {
+                    List<SourceStatus> list;
+                    lock (StoreLock) { list = SourceStatuses.Values.ToList(); }
+                    WriteJson(ctx, 200, new { sources = list, stats = BuildStats() });
+                    return;
+                }
+
+                if (path == "/api/refresh")
+                {
+                    string src = ctx.Request.QueryString["source"];
+                    string intervalStr = ctx.Request.QueryString["interval"];
+                    int newInt;
+                    if (!string.IsNullOrEmpty(intervalStr) && int.TryParse(intervalStr, out newInt))
+                    {
+                        _refreshIntervalSeconds = Math.Max(0, newInt);
+                        WriteJson(ctx, 200, new { updated = true, refreshIntervalSeconds = _refreshIntervalSeconds });
+                        return;
+                    }
+
+                    if (!string.IsNullOrEmpty(src))
+                        Task.Run(() => SyncSingleSource(src, false));
+                    else
+                        Task.Run(() => RefreshAllSync(false));
+
+                    WriteJson(ctx, 202, new { triggered = true, source = src ?? "all" });
+                    return;
+                }
+
+                if (path == "/api/cves")
+                {
+                    var query = ctx.Request.QueryString;
+                    string product = (query["product"] ?? "").Trim();
+                    string version = (query["version"] ?? "").Trim();
+                    string category = (query["category"] ?? "").Trim();
+                    string severity = (query["severity"] ?? "").Trim();
+                    string search = (query["search"] ?? "").Trim();
+                    bool kevOnly = query["kev"] == "1" || query["kev"] == "true";
+
+                    var all = GetAllRecordsSnapshot();
+                    IEnumerable<CveRecord> filtered = all;
+
+                    if (!string.IsNullOrEmpty(product) && product != "all")
+                        filtered = filtered.Where(r => string.Equals(r.ProductKey, product, StringComparison.OrdinalIgnoreCase));
+
+                    if (!string.IsNullOrEmpty(category) && category != "all")
+                        filtered = filtered.Where(r => string.Equals(r.Category, category, StringComparison.OrdinalIgnoreCase));
+
+                    if (!string.IsNullOrEmpty(version) && version != "all")
+                        filtered = filtered.Where(r => r.Versions.Any(v => v.IndexOf(version, StringComparison.OrdinalIgnoreCase) >= 0));
+
+                    if (!string.IsNullOrEmpty(severity) && severity != "all")
+                        filtered = filtered.Where(r => string.Equals(r.NormalizedSeverity, severity, StringComparison.OrdinalIgnoreCase));
+
+                    if (kevOnly)
+                        filtered = filtered.Where(r => r.IsKev || r.VendorExploited);
+
+                    if (!string.IsNullOrEmpty(search))
+                    {
+                        filtered = filtered.Where(r =>
+                            (r.CveId != null && r.CveId.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                            (r.Title != null && r.Title.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                            (r.Description != null && r.Description.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                            (r.ComponentOrPackage != null && r.ComponentOrPackage.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                            r.Advisories.Any(a => a.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                            r.Versions.Any(v => v.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0));
+                    }
+
+                    var ordered = filtered
+                        .OrderByDescending(r => r.PublishedDate ?? "")
+                        .ThenByDescending(r => r.CvssScore ?? 0)
+                        .Take(1000)
+                        .ToList();
+
+                    WriteJson(ctx, 200, new
+                    {
+                        count = ordered.Count,
+                        stats = BuildStats(),
+                        items = ordered
+                    });
+                    return;
+                }
+
+                if (path.StartsWith("/api/cve/", StringComparison.OrdinalIgnoreCase))
+                {
+                    string cveId = path.Substring("/api/cve/".Length).Trim('/');
+                    var data = Collectors.EnrichCve(cveId);
+                    WriteJson(ctx, 200, data);
+                    return;
+                }
+
+                // Static file serving
+                ServeStatic(ctx, path);
+            }
+            catch (Exception ex)
+            {
+                try { WriteJson(ctx, 500, new { error = ex.Message }); }
+                catch { }
+            }
+        }
+
+        private static void HandleSse(HttpListenerContext ctx)
+        {
+            ctx.Response.ContentType = "text/event-stream; charset=utf-8";
+            ctx.Response.Headers.Add("Cache-Control", "no-cache");
+            ctx.Response.Headers.Add("Connection", "keep-alive");
+
+            var clientId = Guid.NewGuid();
+            var writer = new StreamWriter(ctx.Response.OutputStream, new UTF8Encoding(false)) { AutoFlush = true };
+            SseClients[clientId] = writer;
+
+            try
+            {
+                List<SourceStatus> sources;
+                lock (StoreLock) { sources = SourceStatuses.Values.ToList(); }
+                writer.Write("event: snapshot\ndata: " + JsonHelper.Serialize(new { sources = sources, stats = BuildStats() }) + "\n\n");
+                writer.Flush();
+
+                while (true)
+                {
+                    Thread.Sleep(20000);
+                    writer.Write(": heartbeat\n\n");
+                    writer.Flush();
+                }
+            }
+            catch
+            {
+                StreamWriter removed;
+                SseClients.TryRemove(clientId, out removed);
+            }
+        }
+
+        private static void BroadcastSse(string eventName, object data)
+        {
+            string payload = "event: " + eventName + "\ndata: " + JsonHelper.Serialize(data) + "\n\n";
+            foreach (var kvp in SseClients.ToArray())
+            {
+                try
+                {
+                    lock (kvp.Value)
+                    {
+                        kvp.Value.Write(payload);
+                        kvp.Value.Flush();
+                    }
+                }
+                catch
+                {
+                    StreamWriter removed;
+                    SseClients.TryRemove(kvp.Key, out removed);
+                }
+            }
+        }
+
+        private static void ServeStatic(HttpListenerContext ctx, string path)
+        {
+            if (path == "/") path = "/index.html";
+            string rel = path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+            string full = Path.GetFullPath(Path.Combine(_webRoot, rel));
+
+            if (!full.StartsWith(Path.GetFullPath(_webRoot), StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+            {
+                ctx.Response.StatusCode = 404;
+                ctx.Response.Close();
+                return;
+            }
+
+            string ext = Path.GetExtension(full).ToLowerInvariant();
+            string mime = "application/octet-stream";
+            if (ext == ".html") mime = "text/html; charset=utf-8";
+            else if (ext == ".css") mime = "text/css; charset=utf-8";
+            else if (ext == ".js") mime = "application/javascript; charset=utf-8";
+            else if (ext == ".json") mime = "application/json; charset=utf-8";
+            else if (ext == ".svg") mime = "image/svg+xml";
+
+            byte[] bytes = File.ReadAllBytes(full);
+            ctx.Response.ContentType = mime;
+            ctx.Response.ContentLength64 = bytes.Length;
+            ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
+            ctx.Response.Close();
+        }
+
+        private static void WriteJson(HttpListenerContext ctx, int statusCode, object obj)
+        {
+            string json = JsonHelper.Serialize(obj);
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            ctx.Response.StatusCode = statusCode;
+            ctx.Response.ContentType = "application/json; charset=utf-8";
+            ctx.Response.ContentLength64 = bytes.Length;
+            ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
+            ctx.Response.Close();
+        }
+
+        private static void SaveCache()
+        {
+            try
+            {
+                var snap = new Dictionary<string, object>();
+                lock (StoreLock)
+                {
+                    snap["recordsBySource"] = RecordsBySource;
+                    snap["sources"] = SourceStatuses;
+                }
+                File.WriteAllText(_cachePath, JsonHelper.Serialize(snap), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private static void LoadCache()
+        {
+            try
+            {
+                if (!File.Exists(_cachePath)) return;
+                string json = File.ReadAllText(_cachePath, Encoding.UTF8);
+                var serializer = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var data = serializer.Deserialize<Dictionary<string, object>>(json);
+                if (data == null || !data.ContainsKey("recordsBySource")) return;
+
+                var bySrc = JsonHelper.AsDict(data["recordsBySource"]);
+                if (bySrc == null) return;
+
+                lock (StoreLock)
+                {
+                    foreach (var kvp in bySrc)
+                    {
+                        var rawList = JsonHelper.AsList(kvp.Value);
+                        if (rawList == null) continue;
+                        var parsed = new List<CveRecord>();
+                        foreach (var item in rawList)
+                        {
+                            var rec = serializer.ConvertToType<CveRecord>(item);
+                            if (rec != null)
+                            {
+                                parsed.Add(rec);
+                                KnownCveIds.Add(rec.Id);
+                            }
+                        }
+                        RecordsBySource[kvp.Key] = parsed;
+                        if (SourceStatuses.ContainsKey(kvp.Key))
+                        {
+                            SourceStatuses[kvp.Key].RecordCount = parsed.Count;
+                            SourceStatuses[kvp.Key].Message = "Loaded " + parsed.Count + " cached records; live sync pending";
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void PrintSummary()
+        {
+            var stats = BuildStats();
+            Console.WriteLine("=== LIVE COLLECTION SUMMARY ===");
+            Console.WriteLine("Total normalized CVEs: " + stats["total"]);
+            Console.WriteLine("KEV / Exploited: " + stats["kevOrExploited"]);
+            foreach (var s in SourceStatuses.Values)
+                Console.WriteLine(string.Format("  - {0}: {1} ({2} records) | {3}", s.SourceId, s.Status, s.RecordCount, s.Message));
+            var byProd = (Dictionary<string, int>)stats["byProduct"];
+            Console.WriteLine("By Product:");
+            foreach (var kvp in byProd)
+                Console.WriteLine("  - " + kvp.Key + ": " + kvp.Value);
+        }
+    }
+}
