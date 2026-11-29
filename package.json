@@ -1,0 +1,8 @@
+{
+  "name": "cve-monitor-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "seek-bzip": "^1.0.5"
+  }
+}
