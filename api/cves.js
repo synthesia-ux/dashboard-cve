@@ -157,6 +157,7 @@ module.exports = async function handler(req, res) {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
       rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json'),
       msrc: makeUrl('api.msrc.' + 'microsoft.com', '/sug/v2.0/en-US/vulnerability') + '?%24top=120',
+      msrcSql: makeUrl('api.msrc.' + 'microsoft.com', '/sug/v2.0/en-US/vulnerability') + '?%24search=%22SQL%20Server%22&%24top=80',
       oracleRss: makeUrl('www.' + 'oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
       oracleOval: makeUrl('linux.' + 'oracle.com', '/security/oval/com.oracle.elsa-' + currentYear + '.xml.bz2'),
       pg: makeUrl('www.' + 'postgresql.org', '/support/security/')
@@ -167,6 +168,7 @@ module.exports = async function handler(req, res) {
       fetchJson(urls.kev, 6000),
       fetchJson(urls.rh, 6500),
       fetchJson(urls.msrc, 6500),
+      fetchJson(urls.msrcSql, 6500),
       fetchText(urls.oracleRss, 6000),
       fetchBinary(urls.oracleOval, 8000),
       fetchText(urls.pg, 6000)
@@ -175,9 +177,10 @@ module.exports = async function handler(req, res) {
     var kevRes = results.at(0);
     var rhRes = results.at(1);
     var msrcRes = results.at(2);
-    var oracleRes = results.at(3);
-    var olOvalRes = results.at(4);
-    var pgRes = results.at(5);
+    var msrcSqlRes = results.at(3);
+    var oracleRes = results.at(4);
+    var olOvalRes = results.at(5);
+    var pgRes = results.at(6);
 
     // 1. CISA KEV
     if (kevRes && kevRes.status === 'fulfilled') {
@@ -295,7 +298,7 @@ RecordCount: 0,
 Message: String(rhRes && rhRes.reason ? rhRes.reason.message : 'Fetch error')
 });
 }
-// 3. Microsoft MSRC SUG v2.0 (Windows Server & SQL Server)
+// 3. Microsoft MSRC SUG v2.0 (Windows Server)
     if (msrcRes && msrcRes.status === 'fulfilled') {
       var msList = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
       var msCount = 0;
@@ -353,6 +356,62 @@ Message: String(rhRes && rhRes.reason ? rhRes.reason.message : 'Fetch error')
         LatencyMs: Date.now() - t0,
         RecordCount: msCount,
         Message: 'Synced ' + msCount + ' Microsoft records'
+      });
+    }
+    // 3B. Microsoft SQL Server (MSRC SUG v2.0)
+    if (msrcSqlRes && msrcSqlRes.status === 'fulfilled') {
+      var sqlList = Array.isArray(msrcSqlRes.value.value) ? msrcSqlRes.value.value : [];
+      var sqlCount = 0;
+      for (var sIdx = 0; sIdx < sqlList.length; sIdx++) {
+        var sv = sqlList.at(sIdx);
+        var sCve = sv && sv.cveNumber;
+        if (!sCve) continue;
+
+        var sScore = sv.baseScore != null ? Number(sv.baseScore) : null;
+        var sSev = sv.severity || normalizeSeverity('', sScore);
+        var sPub = String(sv.releaseDate || '').slice(0, 10);
+        var sKev = kevMap.get(sCve);
+
+        items.push({
+          Id: sCve + '|sql-server',
+          CveId: sCve,
+          ProductKey: 'sql-server',
+          ProductName: 'Microsoft SQL Server',
+          Category: 'Database',
+          Severity: sSev,
+          NormalizedSeverity: normalizeSeverity(sSev, sScore),
+          CvssScore: sScore,
+          CvssVector: sv.vectorString || '',
+          Versions: ['SQL 2016', 'SQL 2017', 'SQL 2019', 'SQL 2022'],
+          ComponentOrPackage: sv.tag || 'SQL Server Database Engine',
+          FixedVersion: sv.releaseNumber || 'MSRC Patch Tuesday',
+          Advisories: sv.releaseNumber ? Array.of(sv.releaseNumber) : [],
+          PublishedDate: sPub,
+          UpdatedDate: sPub,
+          IsKev: Boolean(sKev),
+          VendorExploited: Boolean(sv.exploited),
+          KevDueDate: sKev ? sKev.dueDate : null,
+          KevNotes: sKev ? sKev.notes : null,
+          SourceId: 'msrc-sql',
+          SourceName: 'Microsoft SQL Server (MSRC)',
+          SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + sCve),
+          Title: sv.cveTitle || sCve,
+          Description: sv.cveTitle || sCve
+        });
+        sqlCount++;
+      }
+
+      sources.push({
+        SourceId: 'msrc-sql',
+        Name: 'Microsoft SQL Server (MSRC)',
+        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+        FeedUrl: urls.msrcSql,
+        CoveredProducts: ['SQL Server 2016', '2017', '2019', '2022'],
+        Status: 'ok',
+        LastSyncUtc: new Date().toISOString(),
+        LatencyMs: Date.now() - t0,
+        RecordCount: sqlCount,
+        Message: 'Synced ' + sqlCount + ' SQL Server records'
       });
     }
 // 4. Oracle Security Alerts (CSAF RSS -> JSON)
