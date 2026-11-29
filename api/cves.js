@@ -295,72 +295,66 @@ RecordCount: 0,
 Message: String(rhRes && rhRes.reason ? rhRes.reason.message : 'Fetch error')
 });
 }
-// 3. Microsoft MSRC SUG v2.0 (Windows Server)
-if (msrcRes && msrcRes.status === 'fulfilled') {
-var msList = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
-var msCount = 0;
-for (var mIdx = 0; mIdx < msList.length; mIdx++) {
-var mv = msList.at(mIdx);
-var mCve = mv && mv.cveNumber;
-if (!mCve) continue;
-var mScore = mv.baseScore != null ? Number(mv.baseScore) : null;
-var mSev = mv.severity || normalizeSeverity('', mScore);
-var mPub = String(mv.releaseDate || '').slice(0, 10);
-var mKev = kevMap.get(mCve);
-items.push({
-Id: mCve + '|windows-server',
-CveId: mCve,
-ProductKey: 'windows-server',
-ProductName: 'Windows Server',
-Category: 'OS',
-Severity: mSev,
-NormalizedSeverity: normalizeSeverity(mSev, mScore),
-CvssScore: mScore,
-CvssVector: mv.vectorString || '',
-Versions: ['2016', '2019', '2022', '2025'],
-ComponentOrPackage: mv.tag || 'Windows Server Core/OS',
-FixedVersion: mv.releaseNumber || 'MSRC Patch Tuesday',
-Advisories: mv.releaseNumber ? Array.of(mv.releaseNumber) : [],
-PublishedDate: mPub,
-UpdatedDate: mPub,
-IsKev: Boolean(mKev),
-VendorExploited: Boolean(mv.exploited),
-KevDueDate: mKev ? mKev.dueDate : null,
-KevNotes: mKev ? mKev.notes : null,
-SourceId: 'msrc',
-SourceName: 'Microsoft MSRC SUG API v2.0',
-SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + mCve),
-Title: mv.cveTitle || mCve,
-Description: mv.cveTitle || mCve
-});
-msCount++;
-}
-sources.push({
-SourceId: 'msrc',
-Name: 'Microsoft MSRC CVRF v3.0',
-VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-FeedUrl: urls.msrc,
-CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
-Status: 'ok',
-LastSyncUtc: new Date().toISOString(),
-LatencyMs: Date.now() - t0,
-RecordCount: msCount,
-Message: 'Synced ' + msCount + ' Windows Server records'
-});
-} else {
-sources.push({
-SourceId: 'msrc',
-Name: 'Microsoft MSRC CVRF v3.0',
-VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
-FeedUrl: urls.msrc,
-CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
-Status: 'error',
-LastSyncUtc: new Date().toISOString(),
-LatencyMs: Date.now() - t0,
-RecordCount: 0,
-Message: String(msrcRes && msrcRes.reason ? msrcRes.reason.message : 'Fetch error')
-});
-}
+// 3. Microsoft MSRC SUG v2.0 (Windows Server & SQL Server)
+    if (msrcRes && msrcRes.status === 'fulfilled') {
+      var msList = Array.isArray(msrcRes.value.value) ? msrcRes.value.value : [];
+      var msCount = 0;
+      for (var mIdx = 0; mIdx < msList.length; mIdx++) {
+        var mv = msList.at(mIdx);
+        var mCve = mv && mv.cveNumber;
+        if (!mCve) continue;
+
+        var titleLower = String(mv.cveTitle || '').toLowerCase();
+        var tagLower = String(mv.tag || '').toLowerCase();
+        var isSqlServer = titleLower.indexOf('sql server') !== -1 || tagLower.indexOf('sql server') !== -1;
+
+        var mScore = mv.baseScore != null ? Number(mv.baseScore) : null;
+        var mSev = mv.severity || normalizeSeverity('', mScore);
+        var mPub = String(mv.releaseDate || '').slice(0, 10);
+        var mKev = kevMap.get(mCve);
+
+        items.push({
+          Id: mCve + '|' + (isSqlServer ? 'sql-server' : 'windows-server'),
+          CveId: mCve,
+          ProductKey: isSqlServer ? 'sql-server' : 'windows-server',
+          ProductName: isSqlServer ? 'Microsoft SQL Server' : 'Windows Server',
+          Category: isSqlServer ? 'Database' : 'OS',
+          Severity: mSev,
+          NormalizedSeverity: normalizeSeverity(mSev, mScore),
+          CvssScore: mScore,
+          CvssVector: mv.vectorString || '',
+          Versions: isSqlServer ? ['SQL 2016', 'SQL 2017', 'SQL 2019', 'SQL 2022'] : ['2016', '2019', '2022', '2025'],
+          ComponentOrPackage: mv.tag || (isSqlServer ? 'SQL Server Engine' : 'Windows Server Core/OS'),
+          FixedVersion: mv.releaseNumber || 'MSRC Patch Tuesday',
+          Advisories: mv.releaseNumber ? Array.of(mv.releaseNumber) : [],
+          PublishedDate: mPub,
+          UpdatedDate: mPub,
+          IsKev: Boolean(mKev),
+          VendorExploited: Boolean(mv.exploited),
+          KevDueDate: mKev ? mKev.dueDate : null,
+          KevNotes: mKev ? mKev.notes : null,
+          SourceId: 'msrc',
+          SourceName: 'Microsoft MSRC SUG API v2.0',
+          SourceUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/vulnerability/' + mCve),
+          Title: mv.cveTitle || mCve,
+          Description: mv.cveTitle || mCve
+        });
+        msCount++;
+      }
+
+      sources.push({
+        SourceId: 'msrc',
+        Name: 'Microsoft MSRC CVRF v3.0',
+        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
+        FeedUrl: urls.msrc,
+        CoveredProducts: ['Windows Server 2016–2025', 'SQL Server 2016–2022'],
+        Status: 'ok',
+        LastSyncUtc: new Date().toISOString(),
+        LatencyMs: Date.now() - t0,
+        RecordCount: msCount,
+        Message: 'Synced ' + msCount + ' Microsoft records'
+      });
+    }
 // 4. Oracle Security Alerts (CSAF RSS -> JSON)
 if (oracleRes && oracleRes.status === 'fulfilled') {
 var oraCount = 0;
