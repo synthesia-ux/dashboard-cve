@@ -5,11 +5,6 @@
       "Name": "Red Hat Security Data API",
       "VendorUrl": "https://access.redhat.com/security/security-updates/cve",
       "FeedUrl": "https://access.redhat.com/hydra/rest/securitydata/cve.json",
-      "Status": "ok",
-      "LastSyncUtc": "2026-11-29T13:32:31.7099680Z",
-      "LatencyMs": 673,
-      "RecordCount": 166,
-      "Message": "Synced 166 records in 673 ms",
       "CoveredProducts": [
         "RHEL 7",
         "RHEL 8",
@@ -23,11 +18,6 @@
       "Name": "Microsoft MSRC CVRF v3.0",
       "VendorUrl": "https://msrc.microsoft.com/update-guide/",
       "FeedUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/updates",
-      "Status": "ok",
-      "LastSyncUtc": "2026-11-29T13:33:13.4847859Z",
-      "LatencyMs": 42447,
-      "RecordCount": 1790,
-      "Message": "Synced 1790 records in 42447 ms",
       "CoveredProducts": [
         "Windows Server 2016",
         "Windows Server 2019",
@@ -40,11 +30,6 @@
       "Name": "Oracle Security Alerts (CSAF)",
       "VendorUrl": "https://www.oracle.com/security-alerts/",
       "FeedUrl": "https://www.oracle.com/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml",
-      "Status": "ok",
-      "LastSyncUtc": "2026-11-29T13:32:32.4842269Z",
-      "LatencyMs": 1447,
-      "RecordCount": 153,
-      "Message": "Synced 153 records in 1447 ms",
       "CoveredProducts": [
         "Solaris 11.4",
         "Oracle Database",
@@ -57,11 +42,6 @@
       "Name": "Oracle Linux OVAL",
       "VendorUrl": "https://linux.oracle.com/security/",
       "FeedUrl": "https://linux.oracle.com/security/oval/com.oracle.elsa-2026.xml.bz2",
-      "Status": "ok",
-      "LastSyncUtc": "2026-11-29T13:32:41.6380701Z",
-      "LatencyMs": 10600,
-      "RecordCount": 250,
-      "Message": "Synced 250 records in 10600 ms",
       "CoveredProducts": [
         "Oracle Linux 8",
         "Oracle Linux 9"
@@ -72,11 +52,6 @@
       "Name": "PostgreSQL Security",
       "VendorUrl": "https://www.postgresql.org/support/security/",
       "FeedUrl": "https://www.postgresql.org/support/security/",
-      "Status": "ok",
-      "LastSyncUtc": "2026-11-29T13:32:35.1963274Z",
-      "LatencyMs": 4159,
-      "RecordCount": 118,
-      "Message": "Synced 118 records in 4159 ms",
       "CoveredProducts": [
         "PostgreSQL"
       ]
@@ -86,11 +61,6 @@
       "Name": "CISA KEV Catalog",
       "VendorUrl": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
       "FeedUrl": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
-      "Status": "ok",
-      "LastSyncUtc": "2026-11-29T13:32:31.0346015Z",
-      "LatencyMs": 519,
-      "RecordCount": 1808,
-      "Message": "Synced 1808 records in 519 ms",
       "CoveredProducts": [
         "Active Exploitation Feed"
       ]
