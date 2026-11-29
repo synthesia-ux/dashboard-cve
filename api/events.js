@@ -14,5 +14,5 @@ export default function handler(req, res) {
       'data: {"status":"ok"}\n\n'
     );
     res.end();
-  }, 1000);
+  }, 5000);
 }
