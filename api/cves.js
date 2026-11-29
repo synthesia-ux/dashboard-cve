@@ -220,7 +220,7 @@ module.exports = async function handler(req, res) {
 
     // 2. Red Hat Security Data API (RHEL + OpenJDK)
     if (rhRes && rhRes.status === 'fulfilled') {
-       var list = (Array.isArray(rhRes.value) ? rhRes.value : []).slice(0, 150);
+       var list = (Array.isArray(rhRes.value) ? rhRes.value : []).slice(0, 1000);
       for (var r = 0; r < list.length; r++) {
         var d = list.at(r);
         if (!d || !d.CVE) continue;
