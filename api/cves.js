@@ -5,17 +5,31 @@ const HEADERS = {
 };
 
 function makeUrl(host, path, params) {
-  var cleanHost = String(host || '')
-    .replace(/^\[([^\]]+)\]\([^)]+\)$/, '$1')
-    .replace(/^https?:\/\//i, '')
-    .replace(/\/+$/, '');
-  var u = new URL(path, 'https://' + cleanHost);
+  var h = String(host || '');
+  var start = h.indexOf('://');
+  if (start !== -1) h = h.slice(start + 3);
+  var end = h.indexOf('/');
+  if (end !== -1) h = h.slice(0, end);
+  var paren = h.indexOf(')');
+  if (paren !== -1) h = h.slice(0, paren);
+  var bracket = h.indexOf(']');
+  if (bracket !== -1) h = h.slice(0, bracket);
+  h = h.replace('[', '').trim();
+
+  var p = String(path || '');
+  if (p && p.charAt(0) !== '/') p = '/' + p;
+
+  var url = 'https://' + h + p;
   if (params) {
+    var qs = [];
     Object.keys(params).forEach(function (k) {
-      u.searchParams.set(k, params[k]);
+      qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k]));
     });
+    if (qs.length > 0) {
+      url += (url.indexOf('?') === -1 ? '?' : '&') + qs.join('&');
+    }
   }
-  return u.toString();
+  return url;
 }
 
 function normalizeSeverity(raw, cvss) {
