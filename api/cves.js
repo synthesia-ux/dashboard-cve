@@ -11,36 +11,40 @@ export default async function handler(req, res) {
       const metrics = v.cve.metrics?.cvssMetricV31?.[0];
 
       return {
-        CveId: v.cve.id,
-        Id: v.cve.id,
+  Id: v.cve.id,
+  CveId: v.cve.id,
 
-        Title: v.cve.descriptions?.[0]?.value || "",
+  Title: v.cve.descriptions?.[0]?.value || "",
 
-        PublishedDate: v.cve.published,
+  Description: v.cve.descriptions?.[0]?.value || "",
 
-        NormalizedSeverity:
-          metrics?.cvssData?.baseSeverity || "Unknown",
+  NormalizedSeverity:
+    metrics?.cvssData?.baseSeverity || "Unknown",
 
-        CvssScore:
-          metrics?.cvssData?.baseScore || 0,
+  CvssScore:
+    metrics?.cvssData?.baseScore || 0,
 
-        Description:
-          v.cve.descriptions?.[0]?.value || "",
+  PublishedDate:
+    v.cve.published || "",
 
-        ProductKey: "Windows Server",
+  ProductKey:
+    "Windows Server",
 
-        Versions: ["2022"],
+  Category:
+    "Operating System",
 
-        ComponentOrPackage: "Unknown",
+  Versions:
+    ["2022"],
 
-        Advisories: [],
+  ComponentOrPackage:
+    "Microsoft Windows",
 
-        IsKev: false,
+  Advisories: [],
 
-        VendorExploited: false,
+  IsKev: false,
 
-        Category: "OS"
-      };
+  VendorExploited: false
+};
     });
 
     res.status(200).json({
