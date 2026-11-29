@@ -1,22 +1,22 @@
-export default function handler(req, res) {
+export default async function handler(req, res) {
+  const response = await fetch(
+    "https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=20"
+  );
+
+  const data = await response.json();
+
+  const items = (data.vulnerabilities || []).map(v => ({
+    cveId: v.cve.id,
+    title: v.cve.descriptions?.[0]?.value || "",
+    normalizedSeverity: "Unknown",
+    publishedDate: v.cve.published
+  }));
+
   res.status(200).json({
-    count: 2,
+    count: items.length,
     stats: {
-      total: 2
+      total: items.length
     },
-    items: [
-      {
-        cveId: "CVE-2026-0001",
-        title: "Test Vulnerability",
-        normalizedSeverity: "High",
-        publishedDate: "2026-01-01"
-      },
-      {
-        cveId: "CVE-2026-0002",
-        title: "Test Vulnerability 2",
-        normalizedSeverity: "Critical",
-        publishedDate: "2026-01-02"
-      }
-    ]
+    items
   });
 }
