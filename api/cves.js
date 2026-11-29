@@ -155,7 +155,7 @@ module.exports = async function handler(req, res) {
     var rhQuery = '?per' + '_page=100';
     var urls = {
       kev: makeUrl('www.' + 'cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
-      rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json') + rhQuery,
+      rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json'),
       msrc: makeUrl('api.msrc.' + 'microsoft.com', '/sug/v2.0/en-US/vulnerability') + '?%24top=120',
       oracleRss: makeUrl('www.' + 'oracle.com', '/docs/tech/security-alerts/oracle-cpu-csaf-rss.xml'),
       oracleOval: makeUrl('linux.' + 'oracle.com', '/security/oval/com.oracle.elsa-' + currentYear + '.xml.bz2'),
@@ -220,7 +220,7 @@ module.exports = async function handler(req, res) {
 
     // 2. Red Hat Security Data API (RHEL + OpenJDK)
     if (rhRes && rhRes.status === 'fulfilled') {
-      var list = Array.isArray(rhRes.value) ? rhRes.value : [];
+       var list = (Array.isArray(rhRes.value) ? rhRes.value : []).slice(0, 150);
       for (var r = 0; r < list.length; r++) {
         var d = list.at(r);
         if (!d || !d.CVE) continue;
