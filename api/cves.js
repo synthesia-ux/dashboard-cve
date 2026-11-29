@@ -1,4 +1,3 @@
-// Simpan di: /api/cves.js
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   'Accept': 'application/json, text/html, */*'
@@ -265,29 +264,28 @@ export default async function handler(req, res) {
       VendorUrl: URLS.msrcVendor,
       FeedUrl: URLS.msrcFeed,
       CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
-Status: 'error',
-LastSyncUtc: new Date().toISOString(),
-RecordCount: 0,
-Message: e.message
-});
-}
-// Hitung statistik untuk UI
-const byProduct = {};
-const bySeverity = { Critical: 0, High: 0, Medium: 0, Low: 0, Unknown: 0 };
-let kevOrExploited = 0;
-for (const it of items) {
-byProduct[it.ProductKey] = (byProduct[it.ProductKey] || 0) + 1;
-bySeverity[it.NormalizedSeverity] = (bySeverity[it.NormalizedSeverity] || 0) + 1;
-if (it.IsKev || it.VendorExploited) kevOrExploited++;
-}
+      Status: 'error',
+      LastSyncUtc: new Date().toISOString(),
+      RecordCount: 0,
+      Message: e.message
+    });
+  }
+  const byProduct = {};
+  const bySeverity = { Critical: 0, High: 0, Medium: 0, Low: 0, Unknown: 0 };
+  let kevOrExploited = 0;
+  for (const it of items){
+    byProduct[it.ProductKey] = (byProduct[it.ProductKey] || 0) + 1;
+    bySeverity[it.NormalizedSeverity] = (bySeverity[it.NormalizedSeverity] || 0) + 1;
+    if (it.IsKev || it.VendorExploited) kevOrExploited++;
+  }
 return res.status(200).json({
-sources,
-stats: {
-total: items.length,
-kevOrExploited,
-byProduct,
-bySeverity
-},
-items
+  sources,
+  stats: {
+    total: items.length,
+    kevOrExploited,
+    byProduct,
+    bySeverity
+  },
+  items
 });
 }
