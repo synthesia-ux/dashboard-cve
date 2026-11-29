@@ -1,12 +1,18 @@
-export default async function handler(req, res) {
-  res.setHeader("Content-Type", "text/event-stream");
-  res.setHeader("Cache-Control", "no-cache");
-  res.setHeader("Connection", "keep-alive");
+export default function handler(req, res) {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
 
   res.write(
-    `event: snapshot\n` +
-    `data: {"status":"connected"}\n\n`
+    'event: snapshot\n' +
+    'data: {"message":"connected"}\n\n'
   );
 
-  res.end();
+  setTimeout(() => {
+    res.write(
+      'event: sync_complete\n' +
+      'data: {"status":"ok"}\n\n'
+    );
+    res.end();
+  }, 1000);
 }
