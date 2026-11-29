@@ -94,12 +94,12 @@ module.exports = async function handler(req, res) {
     const afterDate = new Date(Date.now() - 60 * 86400 * 1000).toISOString().slice(0, 10);
     const urls = {
       kev: makeUrl('www.cisa.gov', '/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
-      rh: makeUrl('://redhat.com', '/hydra/rest/securitydata/cve.json', {
+      rh: makeUrl('access.' + 'redhat.com', '/hydra/rest/securitydata/cve.json', {
         after: afterDate,
         per_page: '100',
         isCompressed: 'false'
       }),
-      msrc: makeUrl('://microsoft.com', '/cvrf/v3.0/updates'),
+      msrc: makeUrl('api.msrc.' + 'microsoft.com', '/cvrf/v3.0/updates'),
       pg: makeUrl('www.postgresql.org', '/support/security/')
     };
 
@@ -198,7 +198,7 @@ module.exports = async function handler(req, res) {
           KevNotes: kev ? kev.notes : null,
           SourceId: 'redhat',
           SourceName: 'Red Hat Security Data API',
-          SourceUrl: makeUrl('://redhat.com', '/security/cve/' + cveId),
+          SourceUrl: makeUrl('://access.' + 'redhat.com', '/security/cve/' + cveId),
           Title: desc || cveId,
           Description: desc
         });
@@ -206,7 +206,7 @@ module.exports = async function handler(req, res) {
       sources.push({
         SourceId: 'redhat',
         Name: 'Red Hat Security Data API',
-        VendorUrl: makeUrl('://redhat.com', '/security/security-updates/cve'),
+        VendorUrl: makeUrl('access.' + 'redhat.com', '/security/security-updates/cve'),
         FeedUrl: urls.rh,
         CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK'],
         Status: 'ok',
@@ -219,7 +219,7 @@ module.exports = async function handler(req, res) {
       sources.push({
         SourceId: 'redhat',
         Name: 'Red Hat Security Data API',
-        VendorUrl: makeUrl('://redhat.com', '/security/security-updates/cve'),
+        VendorUrl: makeUrl('access.' + 'redhat.com', '/security/security-updates/cve'),
         FeedUrl: urls.rh,
         CoveredProducts: ['RHEL 7', 'RHEL 8', 'RHEL 9', 'RHEL 10', 'OpenJDK'],
         Status: 'error',
@@ -242,7 +242,7 @@ module.exports = async function handler(req, res) {
       sources.push({
         SourceId: 'msrc',
         Name: 'Microsoft MSRC CVRF v3.0',
-        VendorUrl: makeUrl('://microsoft.com', '/update-guide/'),
+        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
         FeedUrl: urls.msrc,
         CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
         Status: 'ok',
@@ -255,7 +255,7 @@ module.exports = async function handler(req, res) {
       sources.push({
         SourceId: 'msrc',
         Name: 'Microsoft MSRC CVRF v3.0',
-        VendorUrl: makeUrl('://microsoft.com', '/update-guide/'),
+        VendorUrl: makeUrl('msrc.' + 'microsoft.com', '/update-guide/'),
         FeedUrl: urls.msrc,
         CoveredProducts: ['Windows Server 2016', '2019', '2022', '2025'],
         Status: 'error',
